@@ -111,21 +111,20 @@ static void start_helper(void)
         log_line("helper missing: %s", g_helper_path);
         return;
     }
-    /* Start it through the shell, so the game is not its parent: a helper
-     * started by the game produces no trigger effect. */
-    HINSTANCE result = ShellExecuteA(NULL, "open", g_helper_path, NULL, NULL, SW_HIDE);
-    if ((INT_PTR)result > 32) {
-        log_line("helper started through the shell");
-        return;
-    }
-    log_line("shell start failed: %ld, trying CreateProcess", (long)(INT_PTR)result);
-
+    /* Start it detached, so the game is not its parent: a helper started by
+     * the game produces no trigger effect.  ShellExecuteA is not used: inside
+     * this game it raises 0xc000041d and closes the process. */
     STARTUPINFOA info;
     PROCESS_INFORMATION process;
     memset(&info, 0, sizeof(info));
     info.cb = sizeof(info);
     memset(&process, 0, sizeof(process));
-    if (CreateProcessA(g_helper_path, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+    DWORD flags = CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB;
+    if (!CreateProcessA(g_helper_path, NULL, NULL, NULL, FALSE, flags,
+                        NULL, NULL, &info, &process)) {
+        flags = CREATE_NO_WINDOW;
+    }
+    if (CreateProcessA(g_helper_path, NULL, NULL, NULL, FALSE, flags,
                        NULL, NULL, &info, &process)) {
         log_line("helper started, pid %lu", process.dwProcessId);
         CloseHandle(process.hThread);
@@ -153,8 +152,11 @@ int dsx_init(unsigned short port)
     int timeout = 5;
     setsockopt(g_socket, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
 
+    log_line("dsx: opening queue");
     if (open_queue()) {
+        log_line("dsx: queue ok, looking for helper");
         find_helper();
+        log_line("dsx: helper path %s", g_helper_path[0] ? g_helper_path : "(none)");
         start_helper();
         log_line("queue ready, helper %s", g_helper_path[0] ? g_helper_path : "(none)");
     } else {

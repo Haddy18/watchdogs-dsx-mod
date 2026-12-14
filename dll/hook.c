@@ -27,6 +27,14 @@
 
 /* Posted to the game window so the Lua call runs on the game's own thread. */
 #define WM_RUN_LUA (WM_APP + 1)
+#define WM_RUN_STATE (WM_APP + 2)
+
+/* The state script asks the game what it is doing and writes the answer to
+ * %LOCALAPPDATA%\watchdogs-state.txt.  GetCurrentVehicleEntityId returns the
+ * invalid id (2^64-1) when the player is on foot. */
+static char g_state_script[2048];
+static volatile LONG g_state_busy;
+static int g_state_ok;
 
 /* 1 when the named file exists in %LOCALAPPDATA%: used as a test switch. */
 static int flag_file(const char *name)
@@ -117,6 +125,13 @@ static LRESULT CALLBACK game_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_focused = wp ? 1 : 0;
         log_line("game focus: %s", wp ? "on" : "off");
     }
+    if (msg == WM_RUN_STATE) {
+        int err = -2;
+        lua_run(g_state_script, &err);
+        InterlockedExchange(&g_state_busy, 0);
+        if (err)
+            log_line("lua: state script err=%d", err);
+    }
     if (msg == WM_RUN_LUA) {
         int err = -2;
         int ok = lua_run(g_script, &err);
@@ -155,10 +170,16 @@ static int key_down(int vk)
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
+static void probe_lua(void);
+
 static DWORD WINAPI lua_thread_main(LPVOID unused)
 {
     (void)unused;
     lua_probe_init();
+    for (;;) {
+        Sleep(200);
+        lua_probe_tick();
+    }
     return 0;
 }
 
@@ -194,12 +215,76 @@ static void probe_lua(void)
     for (char *p = path; *p; p++)
         if (*p == '\\')
             *p = '/';
-    snprintf(g_script, sizeof(g_script), k_probe_script, path);
+    /* A file in %LOCALAPPDATA% replaces the built-in script, so it can be
+     * changed without a rebuild. */
+    char file[MAX_PATH];
+    snprintf(file, sizeof(file), "%s/watchdogs-lua-probe.lua", local ? local : ".");
+    FILE *in = fopen(file, "rb");
+    if (in) {
+        size_t got = fread(g_script, 1, sizeof(g_script) - 1, in);
+        fclose(in);
+        g_script[got] = 0;
+        log_line("lua: script from %s (%d bytes)", file, (int)got);
+    } else {
+        snprintf(g_script, sizeof(g_script), k_probe_script, path);
+    }
     InterlockedExchange(&g_script_ready, 1);
     if (g_wnd)
         PostMessageA(g_wnd, WM_RUN_LUA, 0, 0);
     else
         log_line("lua: no window for the probe");
+}
+
+static void build_state_script(void)
+{
+    const char *local = getenv("LOCALAPPDATA");
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s\\watchdogs-state.txt", local ? local : ".");
+    for (char *p = path; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    snprintf(g_state_script, sizeof(g_state_script),
+        "local car, loading = 0, 0\n"
+        "pcall(function()\n"
+        "  local id = GetLocalPlayerEntityId()\n"
+        "  if id then\n"
+        "    local veh = GetCurrentVehicleEntityId(id)\n"
+        "    if veh and veh < 1e18 then car = 1 end\n"
+        "  end\n"
+        "  local l = IsLoadingScreenDisplayed()\n"
+        "  if l and l ~= 0 then loading = 1 end\n"
+        "end)\n"
+        "local f = io.open('%s', 'w')\n"
+        "if f then f:write('car=' .. car .. ' loading=' .. loading) f:close() end\n",
+        path);
+}
+
+/* Reads the answer of the state script.  Returns 0 when the file is missing. */
+static int read_state_file(int *car, int *loading)
+{
+    const char *local = getenv("LOCALAPPDATA");
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s\\watchdogs-state.txt", local ? local : ".");
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    char buf[128] = {0};
+    size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    if (!got)
+        return 0;
+    int c = -1, l = -1;
+    char *p = strstr(buf, "car=");
+    if (p)
+        c = atoi(p + 4);
+    p = strstr(buf, "loading=");
+    if (p)
+        l = atoi(p + 8);
+    if (c < 0)
+        return 0;
+    *car = c;
+    *loading = l < 0 ? 0 : l;
+    return 1;
 }
 
 static DWORD WINAPI mod_thread(LPVOID unused)
@@ -208,6 +293,7 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     config_load();
     log_open();
     log_line("mod loaded, process %lu", GetCurrentProcessId());
+    build_state_script();
 
     /* Test switch: a file in %LOCALAPPDATA% turns off the DSX side, so the
      * game can be watched with only the pad loop running. */
@@ -246,16 +332,29 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     DWORD last_focus = 0;
     int auto_tries = 0;
 
-    static int f5_held = 0, f10_held = 0, f7_held = 0;
+    static int f5_held = 0, f10_held = 0, f6_held = 0;
+    DWORD last_state_post = 0, last_state_read = 0;
     static DWORD last_win_check = 0;
     while (g_running) {
         DWORD now = GetTickCount();
         if (!no_dsx)
             dsx_touch();
 
+        if (now - last_state_read > 250) {
+            last_state_read = now;
+            int car = 0, loading = 0;
+            if (read_state_file(&car, &loading)) {
+                if (!g_state_ok) {
+                    g_state_ok = 1;
+                    log_line("lua: state file found");
+                }
+                effects_set_vehicle(car);
+            }
+        }
+
         int f5 = key_down(VK_F5);
+        int f6 = key_down(VK_F6);
         int f10 = key_down(VK_F10);
-        int f7 = key_down(VK_F7);
         if (f5 && !f5_held)
             log_line("state: vehicle=%d focused=%d lua=%p calls=%d which=%d", effects_vehicle(),
                      g_focused ? 1 : 0, lua_state(), lua_calls(), lua_which());
@@ -263,11 +362,11 @@ static DWORD WINAPI mod_thread(LPVOID unused)
             effects_toggle_vehicle();
             log_line("manual toggle: %s", effects_vehicle() ? "car" : "on foot");
         }
-        if (f7 && !f7_held && !g_script_ready)
+        if (f6 && !f6_held && !g_script_ready)
             probe_lua();
         f5_held = f5;
         f10_held = f10;
-        f7_held = f7;
+        f6_held = f6;
 
         /* The game pauses when its window is not active, and a lower privilege
          * process cannot give it focus.  From inside the game it can. */

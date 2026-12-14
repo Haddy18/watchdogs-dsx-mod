@@ -140,3 +140,35 @@ it.
 - https://blog.lms-dev.com/reverse-engineering/watch-dogs-first-re-impressions
 - https://github.com/LMSDev/W_D-Hook
 - https://gist.github.com/JayMontana36/e24105dbc23b28b61df316631d600619
+
+## What works now
+
+The probe fires: the breakpoint on `lua_pcall` (`+0x1BC480`) gives the
+`lua_State` (`L`), and the one on `luaD_call` (`+0x1C2AC0`) is armed again
+about twice a second.  Inside the handler, on the game's own Lua thread, the
+mod loads and runs `%LOCALAPPDATA%\watchdogs-state.lua` (or a built-in script)
+with `luaL_loadbuffer` and `lua_pcall`.  The script writes a small file that the
+mod reads every 250 ms.
+
+The API answers:
+
+| Call | On foot | In a car |
+|---|---|---|
+| `GetLocalPlayerEntityId()` | id | id |
+| `GetCurrentVehicleEntityId(id)` | `18446744073709551615` | vehicle id |
+| `GetVehicleSpeed(id)` | 0 | speed |
+| `IsLoadingScreenDisplayed()` | 0/1 | 0/1 |
+| `GetCurrentGameModeName()` | string | string |
+
+So the state comes from `GetCurrentVehicleEntityId(id) < 1e18`.
+
+Calling Lua from the window thread (`WM_RUN_LUA`) works for a while and then
+closes the game inside `Disrupt_b64.dll`.  The engine's `CDominoTimerManager`
+and `CScriptCallbackSystem` exist, but `CreateTimer` called from another thread
+also closes the game.  The script must stay on the Lua thread.
+
+## The DSX crash
+
+`ShellExecuteA` inside `start_helper()` raised `0xc000041d` and closed the
+game.  The helper is now started with `CreateProcess` (`CREATE_NO_WINDOW |
+CREATE_BREAKAWAY_FROM_JOB`).

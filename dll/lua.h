@@ -10,10 +10,11 @@
  */
 
 void lua_probe_init(void);
+void lua_probe_tick(void);
 void *lua_state(void);
 int lua_calls(void);
+int lua_which(void);
 int lua_run(const char *script, int *err);
 
-#endif
 
-int lua_which(void);
+#endif

@@ -5,11 +5,13 @@
  * every start, so no byte pattern for a whole function survives a restart.  A
  * single byte does.  The probe writes 0xCC over the first byte of every Lua
  * entry point it knows and catches the breakpoint with a vectored handler: the
- * first argument (rcx) is the lua_State.  The handler puts the byte back, so
- * the game runs untouched after the first hit.
+ * first argument (rcx) is the lua_State.
  *
- * VMProtect also keeps more than one copy of some functions, so the probe
- * watches every entry it has found and stops at the first one that fires.
+ * The script must run on the game's own Lua thread.  Calling Lua from another
+ * thread (the window thread) works for a while and then closes the game inside
+ * Disrupt_b64.dll, so the handler runs it here instead: at luaD_call the stack
+ * is ready and we are inside the interpreter.  The breakpoint is armed again
+ * from the probe thread, about twice a second, so the state stays fresh.
  *
  * Offsets (module base + value), read from the game's own code:
  *   lua_pcall        +0x1BC480   (L, nargs, nresults, errfunc)
@@ -17,11 +19,14 @@
  *   luaV_execute     +0x1C1ED0   (L, nexeccalls)   second copy at +0xC90B10
  *   luaD_precall     +0x1C2870   (L, func, nresults)
  *   luaD_call        +0x1C2AC0   (L, func, nresults)
+ *   lua_gettop       +0x1BB3A0   (L)
+ *   lua_settop       +0x1BB470   (L, idx)
  */
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "log.h"
@@ -29,6 +34,14 @@
 
 #define LUA_PCALL_OFF       0x1BC480
 #define LUA_LOADBUFFER_OFF  0x1BE4B0
+#define LUA_GETTOP_OFF      0x1BB3A0
+#define LUA_SETTOP_OFF      0x1BB470
+
+#define T_VEXEC     0
+#define T_VEXEC2    1
+#define T_PRECALL   2
+#define T_CALL      3
+#define T_PCALL     4
 
 static const unsigned long k_targets[] = {
     0x1C1ED0, /* luaV_execute */
@@ -39,8 +52,13 @@ static const unsigned long k_targets[] = {
 };
 #define TARGET_COUNT (int)(sizeof(k_targets) / sizeof(k_targets[0]))
 
+#define RUN_EVERY_MS 1000
+#define ARM_EVERY_MS 400
+
 typedef int (*luaL_loadbuffer_t)(void *L, const char *buff, size_t sz, const char *name);
 typedef int (*lua_pcall_t)(void *L, int nargs, int nresults, int errfunc);
+typedef int (*lua_gettop_t)(void *L);
+typedef void (*lua_settop_t)(void *L, int idx);
 
 static unsigned char *g_base;
 static void *volatile g_state;
@@ -50,8 +68,101 @@ static unsigned char *g_addr[TARGET_COUNT];
 static unsigned char g_orig[TARGET_COUNT];
 static PVOID g_veh;
 
-static void *g_pcall_fn;
-static void *g_loadbuffer_fn;
+static volatile LONG g_inside;
+static volatile LONG g_armed[TARGET_COUNT];
+static volatile LONG g_runs;
+static volatile DWORD g_last_run;
+static volatile DWORD g_last_arm;
+
+/* Used when %LOCALAPPDATA%\watchdogs-state.lua is missing. */
+static const char k_default_script[] =
+    "local car, loading = 0, 0\n"
+    "pcall(function()\n"
+    "  local id = GetLocalPlayerEntityId()\n"
+    "  if id then\n"
+    "    local veh = GetCurrentVehicleEntityId(id)\n"
+    "    if veh and veh < 1e18 then car = 1 end\n"
+    "  end\n"
+    "  local l = IsLoadingScreenDisplayed()\n"
+    "  if l and l ~= 0 then loading = 1 end\n"
+    "end)\n"
+    "local f = io.open(os.getenv('LOCALAPPDATA') .. '/watchdogs-state.txt', 'w')\n"
+    "if f then f:write('car=' .. car .. ' loading=' .. loading) f:close() end\n";
+
+static char *read_script(size_t *len)
+{
+    char path[MAX_PATH];
+    const char *local = getenv("LOCALAPPDATA");
+    if (!local)
+        local = ".";
+    snprintf(path, sizeof(path), "%s\\watchdogs-state.lua", local);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        *len = sizeof(k_default_script) - 1;
+        char *copy = (char *)malloc(*len);
+        if (copy)
+            memcpy(copy, k_default_script, *len);
+        return copy;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size <= 0 || size > 1 << 20) {
+        fclose(f);
+        *len = 0;
+        return NULL;
+    }
+    char *buf = (char *)malloc((size_t)size);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    *len = fread(buf, 1, (size_t)size, f);
+    fclose(f);
+    return buf;
+}
+
+static void run_state_script(void)
+{
+    if (InterlockedExchange(&g_inside, 1))
+        return;
+    void *L = g_state;
+    if (!L)
+        goto out;
+
+    size_t len = 0;
+    char *script = read_script(&len);
+    if (!script || !len) {
+        free(script);
+        goto out;
+    }
+
+    lua_gettop_t gettop = (lua_gettop_t)(g_base + LUA_GETTOP_OFF);
+    lua_settop_t settop = (lua_settop_t)(g_base + LUA_SETTOP_OFF);
+    luaL_loadbuffer_t loadbuffer = (luaL_loadbuffer_t)(g_base + LUA_LOADBUFFER_OFF);
+    lua_pcall_t pcall = (lua_pcall_t)(g_base + LUA_PCALL_OFF);
+
+    int base_top = gettop(L);
+    int rc = loadbuffer(L, script, len, "=wdstate");
+    free(script);
+    if (rc) {
+        settop(L, base_top);
+        if (InterlockedIncrement(&g_runs) <= 3)
+            log_line("lua: state load rc=%d", rc);
+        goto out;
+    }
+    rc = pcall(L, 0, 0, 0);
+    if (rc) {
+        settop(L, base_top);
+        if (InterlockedIncrement(&g_runs) <= 3)
+            log_line("lua: state run rc=%d", rc);
+        goto out;
+    }
+    InterlockedIncrement(&g_runs);
+
+out:
+    g_inside = 0;
+}
 
 static LONG CALLBACK breakpoint_handler(EXCEPTION_POINTERS *ep)
 {
@@ -68,7 +179,11 @@ static LONG CALLBACK breakpoint_handler(EXCEPTION_POINTERS *ep)
     if (i < 0)
         return EXCEPTION_CONTINUE_SEARCH;
 
-    g_state = (void *)ep->ContextRecord->Rcx;
+    void *L = (void *)ep->ContextRecord->Rcx;
+    if (!g_state) {
+        g_state = L;
+        log_line("lua: hit %d at module+%#lx, L=%p", i, k_targets[i], L);
+    }
     InterlockedIncrement(&g_calls);
     InterlockedIncrement(&g_hits[i]);
 
@@ -78,8 +193,32 @@ static LONG CALLBACK breakpoint_handler(EXCEPTION_POINTERS *ep)
         VirtualProtect(at, 1, old, &old);
         FlushInstructionCache(GetCurrentProcess(), at, 1);
     }
+    InterlockedExchange(&g_armed[i], 0);
     ep->ContextRecord->Rip = (DWORD64)at;
+
+    if (k_targets[i] == 0x1C2AC0) {
+        DWORD now = GetTickCount();
+        if (now - g_last_run >= RUN_EVERY_MS) {
+            g_last_run = now;
+            run_state_script();
+        }
+    }
     return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int arm(int i)
+{
+    unsigned char *at = g_addr[i];
+    if (!at || *at == 0xCC)
+        return 0;
+    DWORD old = 0;
+    if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    *at = 0xCC;
+    VirtualProtect(at, 1, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, 1);
+    InterlockedExchange(&g_armed[i], 1);
+    return 1;
 }
 
 void lua_probe_init(void)
@@ -97,8 +236,6 @@ void lua_probe_init(void)
     }
     g_base = (unsigned char *)mod;
     log_line("lua: Disrupt_b64.dll at %p", (void *)g_base);
-    g_pcall_fn = g_base + LUA_PCALL_OFF;
-    g_loadbuffer_fn = g_base + LUA_LOADBUFFER_OFF;
 
     g_veh = AddVectoredExceptionHandler(1, breakpoint_handler);
     if (!g_veh) {
@@ -108,24 +245,27 @@ void lua_probe_init(void)
 
     int placed = 0;
     for (int k = 0; k < TARGET_COUNT; k++) {
-        unsigned char *at = g_base + k_targets[k];
-        g_addr[k] = at;
-        g_orig[k] = *at;
-        if (g_orig[k] == 0xCC)
-            continue;
-        DWORD old = 0;
-        if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old)) {
-            log_line("lua: VirtualProtect failed at %p (%lu)", (void *)at, GetLastError());
-            continue;
-        }
-        *at = 0xCC;
-        VirtualProtect(at, 1, old, &old);
-        FlushInstructionCache(GetCurrentProcess(), at, 1);
-        placed++;
-        log_line("lua: breakpoint at %p (module+%#lx, was %02x)", (void *)at, k_targets[k],
-                 g_orig[k]);
+        g_addr[k] = g_base + k_targets[k];
+        g_orig[k] = *g_addr[k];
+        if (arm(k))
+            placed++;
+        log_line("lua: breakpoint at %p (module+%#lx, was %02x)", (void *)g_addr[k],
+                 k_targets[k], g_orig[k]);
     }
     log_line("lua: %d breakpoints placed", placed);
+}
+
+/* Called from the mod loop: arm luaD_call again so the state stays fresh. */
+void lua_probe_tick(void)
+{
+    if (!g_state || g_inside)
+        return;
+    DWORD now = GetTickCount();
+    if (now - g_last_arm < ARM_EVERY_MS)
+        return;
+    g_last_arm = now;
+    if (!g_armed[T_CALL])
+        arm(T_CALL);
 }
 
 void *lua_state(void)
@@ -153,8 +293,8 @@ int lua_run(const char *script, int *err)
         *err = -1;
     if (!L)
         return 0;
-    luaL_loadbuffer_t loadbuffer = (luaL_loadbuffer_t)g_loadbuffer_fn;
-    lua_pcall_t pcall = (lua_pcall_t)g_pcall_fn;
+    luaL_loadbuffer_t loadbuffer = (luaL_loadbuffer_t)(g_base + LUA_LOADBUFFER_OFF);
+    lua_pcall_t pcall = (lua_pcall_t)(g_base + LUA_PCALL_OFF);
     int rc = loadbuffer(L, script, strlen(script), "=watchdogs-mod");
     if (rc) {
         if (err)
