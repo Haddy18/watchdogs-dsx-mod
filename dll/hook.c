@@ -244,18 +244,34 @@ static void build_state_script(void)
         if (*p == '\\')
             *p = '/';
     snprintf(g_state_script, sizeof(g_state_script),
-        "local car, loading = 0, 0\n"
-        "pcall(function()\n"
-        "  local id = GetLocalPlayerEntityId()\n"
-        "  if id then\n"
-        "    local veh = GetCurrentVehicleEntityId(id)\n"
-        "    if veh and veh < 1e18 then car = 1 end\n"
-        "  end\n"
-        "  local l = IsLoadingScreenDisplayed()\n"
-        "  if l and l ~= 0 then loading = 1 end\n"
-        "end)\n"
-        "local f = io.open('%s', 'w')\n"
-        "if f then f:write('car=' .. car .. ' loading=' .. loading) f:close() end\n",
+        "local out = {}\n"
+        "local function add(k, v) out[#out+1] = k .. '=' .. tostring(v) end\n"
+        "local id = nil\n"
+        "pcall(function() id = GetLocalPlayerEntityId() end)\n"
+        "local car, speed = 0, 0\n"
+        "if id then\n"
+        "  local veh = nil\n"
+        "  pcall(function() veh = GetCurrentVehicleEntityId(id) end)\n"
+        "  if veh and veh < 1e18 then car = 1 end\n"
+        "  pcall(function() speed = GetVehicleSpeed(id) or 0 end)\n"
+        "end\n"
+        "local loading = 0\n"
+        "pcall(function() local l = IsLoadingScreenDisplayed() if l and l ~= 0 then loading = 1 end end)\n"
+        "local clock = 0\n"
+        "pcall(function() clock = GetGameTime() or 0 end)\n"
+        "local mode = ''\n"
+        "pcall(function() mode = tostring(GetCurrentGameModeName()) end)\n"
+        "local cine = '?'\n"
+        "pcall(function() cine = tostring(IsNarrativePlayingInTheQueue()) end)\n"
+        "local paused = 0\n"
+        "if id then pcall(function() paused = IsMoveableEntityPaused(id) or 0 end) end\n"
+        "add('car', car) add('loading', loading) add('speed', speed) add('clock', clock)\n"
+        "add('mode', mode) add('cine', cine) add('paused', paused)\n"
+        "local iolib = rawget(_G, 'io')\n"
+        "if iolib then\n"
+        "  local f = iolib.open('%s', 'w')\n"
+        "  if f then f:write(table.concat(out, ' ')) f:close() end\n"
+        "end\n",
         path);
 }
 
@@ -277,10 +293,18 @@ static DWORD file_age_ms(const char *path)
     return (DWORD)((n.QuadPart - t.QuadPart) / 10000);
 }
 
+/* What the state script wrote.  car and loading are always there; the rest
+ * came later and may be missing in an old file. */
+typedef struct {
+    int car, loading, paused, cine;   /* cine: -1 unknown, 0 no, 1 yes */
+    double speed, clock;
+    char mode[64];
+} GameState;
+
 /* Reads the answer of the state script.  Returns 0 when the file is missing.
  * The age tells whether the engine is still running Lua: in a menu or a pause
  * the engine stops calling it, so the file stops changing. */
-static int read_state_file(int *car, int *loading, DWORD *age)
+static int read_state_file(GameState *st, DWORD *age)
 {
     const char *local = getenv("LOCALAPPDATA");
     char path[MAX_PATH];
@@ -288,22 +312,41 @@ static int read_state_file(int *car, int *loading, DWORD *age)
     FILE *f = fopen(path, "rb");
     if (!f)
         return 0;
-    char buf[128] = {0};
+    char buf[512] = {0};
     size_t got = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
     if (!got)
         return 0;
-    int c = -1, l = -1;
-    char *p = strstr(buf, "car=");
-    if (p)
-        c = atoi(p + 4);
-    p = strstr(buf, "loading=");
-    if (p)
-        l = atoi(p + 8);
-    if (c < 0)
+    memset(st, 0, sizeof(*st));
+    st->car = -1;
+    st->cine = -1;
+    char *tok = strtok(buf, " \r\n");
+    while (tok) {
+        char *eq = strchr(tok, '=');
+        if (eq) {
+            *eq = 0;
+            const char *v = eq + 1;
+            if (strcmp(tok, "car") == 0)
+                st->car = atoi(v);
+            else if (strcmp(tok, "loading") == 0)
+                st->loading = atoi(v);
+            else if (strcmp(tok, "paused") == 0)
+                st->paused = atoi(v);
+            else if (strcmp(tok, "speed") == 0)
+                st->speed = atof(v);
+            else if (strcmp(tok, "clock") == 0)
+                st->clock = atof(v);
+            else if (strcmp(tok, "cine") == 0)
+                st->cine = (v[0] == '?') ? -1 : atoi(v);
+            else if (strcmp(tok, "mode") == 0) {
+                strncpy(st->mode, v, sizeof(st->mode) - 1);
+                st->mode[sizeof(st->mode) - 1] = 0;
+            }
+        }
+        tok = strtok(NULL, " \r\n");
+    }
+    if (st->car < 0)
         return 0;
-    *car = c;
-    *loading = l < 0 ? 0 : l;
     if (age)
         *age = file_age_ms(path);
     return 1;
@@ -357,7 +400,8 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     static int f5_held = 0, f10_held = 0, f6_held = 0;
     DWORD last_state_post = 0, last_state_read = 0;
     DWORD state_age = 0xFFFFFFFF;
-    int state_loading = 0;
+    int state_loading = 0, state_menu = 0, state_paused = 0, state_cine = -1;
+    double prev_clock = 0;
     static DWORD last_win_check = 0;
     while (g_running) {
         DWORD now = GetTickCount();
@@ -366,16 +410,23 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
         if (now - last_state_read > 250) {
             last_state_read = now;
-            int car = 0, loading = 0;
+            GameState st;
             DWORD age = 0xFFFFFFFF;
-            if (read_state_file(&car, &loading, &age)) {
+            if (read_state_file(&st, &age)) {
                 if (!g_state_ok) {
                     g_state_ok = 1;
                     log_line("lua: state file found");
                 }
                 state_age = age;
-                state_loading = loading;
-                effects_set_vehicle(car);
+                state_loading = st.loading;
+                state_menu = strstr(st.mode, "MainMenu") != NULL;
+                state_cine = st.cine;
+                if (st.clock > 0) {
+                    state_paused = (prev_clock != 0 && st.clock == prev_clock);
+                    prev_clock = st.clock;
+                }
+                effects_set_vehicle(st.car);
+                effects_set_car_moving((st.speed > 0.5 || st.speed < -0.5) ? 1 : 0);
             }
         }
 
@@ -432,11 +483,22 @@ static DWORD WINAPI mod_thread(LPVOID unused)
             }
         }
 
-        /* The effects run only when the game is the active window, the state
-         * is fresh (the engine runs Lua: not a menu or a pause) and no loading
-         * screen is up. */
-        effects_set_live(g_focused && g_wnd != NULL && state_age < 3000 &&
-                         !state_loading);
+        /* The same gate as the Legion mod: playing only in the game world,
+         * not in a menu, not loading, not paused (the world clock stops), not
+         * in a cinematic unless the pad is in use (a phone call plays like a
+         * cinematic but the player still drives). */
+        DWORD quiet = g_input_at ? now - (DWORD)g_input_at : 0xFFFFFFFF;
+        int live = g_focused && g_wnd != NULL && state_age < 3000 &&
+                   !state_loading && !state_menu && !state_paused &&
+                   (state_cine != 1 || quiet <= INPUT_QUIET_MS);
+        static int last_live = -1;
+        if (live != last_live) {
+            last_live = live;
+            log_line("gate: live=%d menu=%d loading=%d paused=%d cine=%d quiet=%lu",
+                     live, state_menu, state_loading, state_paused, state_cine,
+                     (unsigned long)quiet);
+        }
+        effects_set_live(live);
 
         if (!no_dsx) {
             PadState state;

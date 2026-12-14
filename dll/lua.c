@@ -76,18 +76,34 @@ static volatile DWORD g_last_arm;
 
 /* Used when %LOCALAPPDATA%\watchdogs-state.lua is missing. */
 static const char k_default_script[] =
-    "local car, loading = 0, 0\n"
-    "pcall(function()\n"
-    "  local id = GetLocalPlayerEntityId()\n"
-    "  if id then\n"
-    "    local veh = GetCurrentVehicleEntityId(id)\n"
-    "    if veh and veh < 1e18 then car = 1 end\n"
-    "  end\n"
-    "  local l = IsLoadingScreenDisplayed()\n"
-    "  if l and l ~= 0 then loading = 1 end\n"
-    "end)\n"
-    "local f = io.open(os.getenv('LOCALAPPDATA') .. '/watchdogs-state.txt', 'w')\n"
-    "if f then f:write('car=' .. car .. ' loading=' .. loading) f:close() end\n";
+    "local out = {}\n"
+    "local function add(k, v) out[#out+1] = k .. '=' .. tostring(v) end\n"
+    "local id = nil\n"
+    "pcall(function() id = GetLocalPlayerEntityId() end)\n"
+    "local car, speed = 0, 0\n"
+    "if id then\n"
+    "  local veh = nil\n"
+    "  pcall(function() veh = GetCurrentVehicleEntityId(id) end)\n"
+    "  if veh and veh < 1e18 then car = 1 end\n"
+    "  pcall(function() speed = GetVehicleSpeed(id) or 0 end)\n"
+    "end\n"
+    "local loading = 0\n"
+    "pcall(function() local l = IsLoadingScreenDisplayed() if l and l ~= 0 then loading = 1 end end)\n"
+    "local clock = 0\n"
+    "pcall(function() clock = GetGameTime() or 0 end)\n"
+    "local mode = ''\n"
+    "pcall(function() mode = tostring(GetCurrentGameModeName()) end)\n"
+    "local cine = '?'\n"
+    "pcall(function() cine = tostring(IsNarrativePlayingInTheQueue()) end)\n"
+    "local paused = 0\n"
+    "if id then pcall(function() paused = IsMoveableEntityPaused(id) or 0 end) end\n"
+    "add('car', car) add('loading', loading) add('speed', speed) add('clock', clock)\n"
+    "add('mode', mode) add('cine', cine) add('paused', paused)\n"
+    "local iolib = rawget(_G, 'io')\n"
+    "if iolib then\n"
+    "  local f = iolib.open(os.getenv('LOCALAPPDATA') .. '/watchdogs-state.txt', 'w')\n"
+    "  if f then f:write(table.concat(out, ' ')) f:close() end\n"
+    "end\n";
 
 static char *read_script(size_t *len)
 {
