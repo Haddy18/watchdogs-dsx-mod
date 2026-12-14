@@ -259,8 +259,28 @@ static void build_state_script(void)
         path);
 }
 
-/* Reads the answer of the state script.  Returns 0 when the file is missing. */
-static int read_state_file(int *car, int *loading)
+/* Age of a file in milliseconds, 0xFFFFFFFF when it is missing. */
+static DWORD file_age_ms(const char *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d))
+        return 0xFFFFFFFF;
+    ULARGE_INTEGER t, n;
+    t.LowPart = d.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = d.ftLastWriteTime.dwHighDateTime;
+    FILETIME nowft;
+    GetSystemTimeAsFileTime(&nowft);
+    n.LowPart = nowft.dwLowDateTime;
+    n.HighPart = nowft.dwHighDateTime;
+    if (n.QuadPart <= t.QuadPart)
+        return 0;
+    return (DWORD)((n.QuadPart - t.QuadPart) / 10000);
+}
+
+/* Reads the answer of the state script.  Returns 0 when the file is missing.
+ * The age tells whether the engine is still running Lua: in a menu or a pause
+ * the engine stops calling it, so the file stops changing. */
+static int read_state_file(int *car, int *loading, DWORD *age)
 {
     const char *local = getenv("LOCALAPPDATA");
     char path[MAX_PATH];
@@ -284,6 +304,8 @@ static int read_state_file(int *car, int *loading)
         return 0;
     *car = c;
     *loading = l < 0 ? 0 : l;
+    if (age)
+        *age = file_age_ms(path);
     return 1;
 }
 
@@ -316,9 +338,9 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
     hook_window();
 
-    /* The Lua probe is research only: it writes breakpoints into the game's
-     * code, so it waits for a file in %LOCALAPPDATA% before it starts. */
-    if (flag_file("watchdogs-lua-probe")) {
+    /* The Lua bridge is the game state: it reads vehicle, loading and menu
+     * from the engine once a second. */
+    {
         HANDLE lua_thread = CreateThread(NULL, 0, lua_thread_main, NULL, 0, NULL);
         if (lua_thread)
             CloseHandle(lua_thread);
@@ -334,6 +356,8 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
     static int f5_held = 0, f10_held = 0, f6_held = 0;
     DWORD last_state_post = 0, last_state_read = 0;
+    DWORD state_age = 0xFFFFFFFF;
+    int state_loading = 0;
     static DWORD last_win_check = 0;
     while (g_running) {
         DWORD now = GetTickCount();
@@ -343,11 +367,14 @@ static DWORD WINAPI mod_thread(LPVOID unused)
         if (now - last_state_read > 250) {
             last_state_read = now;
             int car = 0, loading = 0;
-            if (read_state_file(&car, &loading)) {
+            DWORD age = 0xFFFFFFFF;
+            if (read_state_file(&car, &loading, &age)) {
                 if (!g_state_ok) {
                     g_state_ok = 1;
                     log_line("lua: state file found");
                 }
+                state_age = age;
+                state_loading = loading;
                 effects_set_vehicle(car);
             }
         }
@@ -405,10 +432,11 @@ static DWORD WINAPI mod_thread(LPVOID unused)
             }
         }
 
-        /* Menu, loading, pause or a cinematic: the mod cannot see those yet, so
-         * the only gate is the foreground window.  The effects then pause when
-         * the game is not the active window. */
-        effects_set_live(g_focused && g_wnd != NULL);
+        /* The effects run only when the game is the active window, the state
+         * is fresh (the engine runs Lua: not a menu or a pause) and no loading
+         * screen is up. */
+        effects_set_live(g_focused && g_wnd != NULL && state_age < 3000 &&
+                         !state_loading);
 
         if (!no_dsx) {
             PadState state;

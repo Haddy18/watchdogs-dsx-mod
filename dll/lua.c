@@ -52,7 +52,7 @@ static const unsigned long k_targets[] = {
 };
 #define TARGET_COUNT (int)(sizeof(k_targets) / sizeof(k_targets[0]))
 
-#define RUN_EVERY_MS 1000
+#define RUN_EVERY_MS 500
 #define ARM_EVERY_MS 400
 
 typedef int (*luaL_loadbuffer_t)(void *L, const char *buff, size_t sz, const char *name);
@@ -196,7 +196,7 @@ static LONG CALLBACK breakpoint_handler(EXCEPTION_POINTERS *ep)
     InterlockedExchange(&g_armed[i], 0);
     ep->ContextRecord->Rip = (DWORD64)at;
 
-    if (k_targets[i] == 0x1C2AC0) {
+    if (k_targets[i] == 0x1C2AC0 || k_targets[i] == 0x1C2870 || k_targets[i] == 0x1BC480) {
         DWORD now = GetTickCount();
         if (now - g_last_run >= RUN_EVERY_MS) {
             g_last_run = now;
@@ -266,6 +266,8 @@ void lua_probe_tick(void)
     g_last_arm = now;
     if (!g_armed[T_CALL])
         arm(T_CALL);
+    if (!g_armed[T_PRECALL])
+        arm(T_PRECALL);
 }
 
 void *lua_state(void)
