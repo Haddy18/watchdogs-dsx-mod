@@ -22,7 +22,11 @@
 #include "dsx.h"
 #include "effects.h"
 #include "log.h"
+#include "lua.h"
 #include "pad.h"
+
+/* Posted to the game window so the Lua call runs on the game's own thread. */
+#define WM_RUN_LUA (WM_APP + 1)
 
 /* 1 when the named file exists in %LOCALAPPDATA%: used as a test switch. */
 static int flag_file(const char *name)
@@ -103,11 +107,22 @@ static HWND find_game_window(void)
     return found;
 }
 
+/* A probe script, left here for the window thread to run. */
+static char g_script[8192];
+static volatile LONG g_script_ready;
+
 static LRESULT CALLBACK game_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_ACTIVATEAPP) {
         g_focused = wp ? 1 : 0;
         log_line("game focus: %s", wp ? "on" : "off");
+    }
+    if (msg == WM_RUN_LUA) {
+        int err = -2;
+        int ok = lua_run(g_script, &err);
+        InterlockedExchange(&g_script_ready, 0);
+        log_line("lua: run %s (err=%d) state=%p calls=%d which=%d", ok ? "ok" : "failed", err,
+                 lua_state(), lua_calls(), lua_which());
     }
     if (g_old_proc)
         return CallWindowProcA(g_old_proc, hwnd, msg, wp, lp);
@@ -140,6 +155,53 @@ static int key_down(int vk)
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
+static DWORD WINAPI lua_thread_main(LPVOID unused)
+{
+    (void)unused;
+    lua_probe_init();
+    return 0;
+}
+
+/* What the probe asks the game, written to %LOCALAPPDATA%\watchdogs-lua.txt.
+ * It only looks at the environment: nothing of the game is called yet. */
+static const char *k_probe_script =
+    "local path = '%s'\n"
+    "local out = {}\n"
+    "local function add(s) out[#out + 1] = s end\n"
+    "add('_VERSION= ' .. tostring(_VERSION))\n"
+    "local names = {'GetLocalPlayerEntityId', 'IsEntityInVehicle',"
+    " 'GetCurrentVehicleEntityId', 'GetVehicleSpeed', 'IsMoveableEntityMoving',"
+    " 'IsLoadingScreenDisplayed', 'GetCurrentGameModeName', 'GetGameTime',"
+    " 'IsPlayerInCombat', 'IsPlayerAiming'}\n"
+    "for _, n in ipairs(names) do\n"
+    "  local v = rawget(_G, n)\n"
+    "  add(n .. ' = ' .. type(v))\n"
+    "end\n"
+    "local n = 0\n"
+    "for k, v in pairs(_G) do\n"
+    "  if type(v) == 'function' then n = n + 1 end\n"
+    "end\n"
+    "add('global functions = ' .. n)\n"
+    "local f = io.open(path, 'w')\n"
+    "if f then f:write(table.concat(out, '\\n')) f:close() end\n";
+
+/* Called from the mod loop: hand the script to the window thread. */
+static void probe_lua(void)
+{
+    const char *local = getenv("LOCALAPPDATA");
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/watchdogs-lua.txt", local ? local : ".");
+    for (char *p = path; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    snprintf(g_script, sizeof(g_script), k_probe_script, path);
+    InterlockedExchange(&g_script_ready, 1);
+    if (g_wnd)
+        PostMessageA(g_wnd, WM_RUN_LUA, 0, 0);
+    else
+        log_line("lua: no window for the probe");
+}
+
 static DWORD WINAPI mod_thread(LPVOID unused)
 {
     (void)unused;
@@ -168,7 +230,23 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
     hook_window();
 
-    static int f5_held = 0, f10_held = 0;
+    /* The Lua probe is research only: it writes breakpoints into the game's
+     * code, so it waits for a file in %LOCALAPPDATA% before it starts. */
+    if (flag_file("watchdogs-lua-probe")) {
+        HANDLE lua_thread = CreateThread(NULL, 0, lua_thread_main, NULL, 0, NULL);
+        if (lua_thread)
+            CloseHandle(lua_thread);
+    }
+
+    /* Test helper: %LOCALAPPDATA%\watchdogs-autostart makes the mod press
+     * Return until Lua answers.  Windows blocks keys from a lower privilege
+     * process, so this is the only way to leave the splash while testing. */
+    int autostart = flag_file("watchdogs-autostart");
+    DWORD started = GetTickCount();
+    DWORD last_focus = 0;
+    int auto_tries = 0;
+
+    static int f5_held = 0, f10_held = 0, f7_held = 0;
     static DWORD last_win_check = 0;
     while (g_running) {
         DWORD now = GetTickCount();
@@ -177,14 +255,45 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
         int f5 = key_down(VK_F5);
         int f10 = key_down(VK_F10);
+        int f7 = key_down(VK_F7);
         if (f5 && !f5_held)
-            log_line("state: vehicle=%d focused=%d", effects_vehicle(), g_focused ? 1 : 0);
+            log_line("state: vehicle=%d focused=%d lua=%p calls=%d which=%d", effects_vehicle(),
+                     g_focused ? 1 : 0, lua_state(), lua_calls(), lua_which());
         if (f10 && !f10_held) {
             effects_toggle_vehicle();
             log_line("manual toggle: %s", effects_vehicle() ? "car" : "on foot");
         }
+        if (f7 && !f7_held && !g_script_ready)
+            probe_lua();
         f5_held = f5;
         f10_held = f10;
+        f7_held = f7;
+
+        /* The game pauses when its window is not active, and a lower privilege
+         * process cannot give it focus.  From inside the game it can. */
+        if (autostart && g_wnd && GetForegroundWindow() != g_wnd && now - last_focus > 2000) {
+            last_focus = now;
+            SwitchToThisWindow(g_wnd, TRUE);
+            SetForegroundWindow(g_wnd);
+            /* A click from inside the game is allowed where one from a lower
+             * privilege process is not, and it wakes the game up. */
+            RECT r;
+            if (GetWindowRect(g_wnd, &r)) {
+                SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                Sleep(40);
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            }
+        }
+
+        if (autostart && !lua_state() && now - started > 8000 && auto_tries < 20) {
+            auto_tries++;
+            keybd_event(VK_RETURN, 0x1C, 0, 0);
+            Sleep(60);
+            keybd_event(VK_RETURN, 0x1C, KEYEVENTF_KEYUP, 0);
+            log_line("autostart: pressed Return (%d)", auto_tries);
+            started = now;
+        }
 
         /* The window can be recreated by a level load: look again now and then. */
         if (now - last_win_check > 1000) {

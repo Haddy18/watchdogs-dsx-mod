@@ -3,7 +3,8 @@
 The Legion mod asks the game's own Lua what is happening: in a car or on foot,
 loading, menu, paused, in a cinematic. That is what keeps the triggers off in
 the right moments. This page records what Watch Dogs (2014) offers for the same
-job, and what is still missing.
+job, what was found on the current build (v1.06.329), and what is still
+missing.
 
 ## The files
 
@@ -18,81 +19,114 @@ job, and what is still missing.
 `dinput8.dll` next to the game is loaded at start, exactly as in Legion. The
 mod forwards that one export and the rest is its own code.
 
-The engine also imports one `XINPUT1_3.dll` entry, ordinal 4, which is
-`XInputGetCapabilities`. It does not import `XInputSetState`, so the game's
-rumble does not pass through XInput. The pad is read through DirectInput.
-
-## The engine is packed
+## The engine is packed, and it mutates itself
 
 On disk, `Disrupt_b64.dll` has empty `.text`/`.rdata` sections and one big
-`.vmp1` section: VMProtect. The strings of the engine (including the Lua ones)
-are not readable in the file. They are in memory once the game has started, so
-any search for a function must run inside the game, on the loaded module, not
-on the file.
+`.vmp1` section: VMProtect. The code only exists once the game has started, so
+every search must run on the loaded module (`tools/dump_module.py` writes a
+copy to a file; `tools/analyze_dump.py`, `disasm.py`, `riprefs.py` and
+`callers.py` read it).
 
-## The engine has Lua 5.1
+**VMProtect re-encodes the instructions on every start.** The same function
+had `mov edi, r8d` as `41 89 C7` in one launch and `41 8B F8` in the next, and
+`mov r11, rsp` as `49 89 E3` and as `4C 8B DC`. A byte pattern for a whole
+function does not survive a restart. One byte does, which is why the probe in
+`dll/lua.c` uses `0xCC` plus a vectored exception handler instead of a jump
+patch.
 
-Public work from 2014 found Lua inside the engine and ran scripts in it:
+The module also keeps more than one copy of some functions: the prologue of
+`luaV_execute` appears twice, at `+0x1C1ED0` and at `+0xC90B10`.
 
-- LMS, "Watch Dogs Lua Engine Hook": a `dinput8.dll` proxy calls
-  `luaL_loadbuffer` and `lua_pcall` from `Disrupt_b64.dll` with the game's own
-  `lua_State`. Prototypes:
-  `int luaL_loadbuffer(lua_State *L, const char *buff, size_t sz, const char *name);`
-  `int lua_pcall(lua_State *L, int nargs, int nresults, int errfunc);`
-- LMSDev/W_D-Hook (source, 2014) hardcodes offsets into `Disrupt_b64.dll`:
-  `luaL_loadbuffer` at `+0x17FBD70`, `lua_pcall` at `+0x17C7270`. The author says
-  it does not work on the current build: the offsets moved with the patches.
-- A dump of the environment the game exposes to a script lists the functions
-  (JayMontana36, "Watch Dogs 1 ScriptHook Lua Environment Dump"). The useful
-  ones for this mod:
+## The Lua 5.1 core, found on this build
 
-| Function | Use |
+Addresses are relative to the module base. Each one was read from the game's
+own code: `luaB_pcall` and `luaB_loadstring` call the first two, `luaD_call`
+calls `luaD_precall`, and `luaD_precall` calls `luaV_execute`.
+
+| Function | Offset | Signature |
+|---|---|---|
+| `lua_pcall` | `+0x1BC480` | `(L, nargs, nresults, errfunc)` |
+| `luaL_loadbuffer` | `+0x1BE4B0` | `(L, buff, size, name)` |
+| `luaV_execute` | `+0x1C1ED0` | `(L, nexeccalls)` |
+| `luaD_precall` | `+0x1C2870` | `(L, func, nresults)` |
+| `luaD_call` | `+0x1C2AC0` | `(L, func, nresults)` |
+| `luaH_get` | `+0x1C7C80` | `(table, key)` |
+| `index2adr` | `+0x1BB100` | `(L, idx)` |
+| `lua_gettop` | `+0x1BB3A0` | `(L)` |
+
+The base library table sits in `.rdata` at `+0x2E61180`; the first entries are
+`assert`, `collectgarbage`, `dofile`, `error`, `gcinfo`, ... The debug library
+still loads `=(debug command)` at `+0x2E5FEB0`, and that site calls
+`lua_pcall` right after `luaL_loadbuffer`, which is what confirmed both.
+
+## The structures, read from that code
+
+`lua_State` (`L`):
+
+| Offset | Field |
 |---|---|
-| `_VERSION` | `Lua 5.1` |
-| `GetLocalPlayerEntityId()` | the player entity |
-| `IsEntityInVehicle(entityId)` | in a car or on foot |
-| `GetCurrentVehicleEntityId()` | the car the player is in |
-| `GetVehicleSpeed(entityId)` | the car moves or stands |
-| `IsMoveableEntityMoving(entityId)` | same for any entity |
-| `IsLoadingScreenDisplayed()` | loading screen |
-| `GetCurrentGameModeName()` | main menu and game modes |
-| `GetGameTime()` | a stopped clock means the game is paused |
-| `Utils.GetEntityVelocity(entityId)` | speed, as a vector |
-| `Utils.GetTickCount()` | in-game time |
+| `+0x08` | tag, 8 for a thread |
+| `+0x0A` | status |
+| `+0x10` | top |
+| `+0x18` | base |
+| `+0x20` | `l_G`, the global state |
+| `+0x28` | `ci`, current CallInfo |
+| `+0x30` | savedpc |
+| `+0x38` | stack_last |
+| `+0x58` | stacksize |
+| `+0x60` | nCcalls (word) |
+| `+0x64` / `+0x65` | hookmask / allowhook |
+| `+0x78` | registry, inline |
+| `+0x88` | env |
 
-That is the same set of answers the Legion mod gets, so the effects can gate
-themselves the same way. What is missing is the address of the Lua state and of
-the two functions on **this** build.
+`global_State` (`G = L->l_G`): the globals table is at `G+0xA0`; that is what
+`index2adr` returns for `LUA_GLOBALSINDEX`.
 
-## How to find Lua on the current build
+`Table` (`T`): `lsizenode` at `+0x0B`, array at `+0x18`, node at `+0x20`,
+sizearray at `+0x38`. A `Node` is 40 bytes: value at `+0x00`, key at `+0x10`,
+and the chain pointer at `+0x20`; `luaH_get` walks `node + 40 * (hash & mask)`.
 
-The plan, in order:
+`TString`: tag at `+0x08`, hash at `+0x10`, data at `+0x18`.
+`CClosure`: `isC` at `+0x0A`, `f` at `+0x20`.
 
-1. **Find the Lua base library.** In memory, the base library is a table of
-   name/pointer pairs: `"assert"`, `"collectgarbage"`, `"dofile"`, `"error"`,
-   `"gcinfo"`, `"getfenv"`, `"getmetatable"`, `"ipairs"`, ... Search the loaded
-   module for the text `assert` and check that the next pointer points to the
-   text `collectgarbage`. That table gives the base functions, including
-   `pcall` and `loadstring`, and proves where the Lua code is.
-2. **Find `lua_pcall` and `luaL_loadbuffer`.** The Lua debug library runs its
-   input with `luaL_loadbuffer(L, buffer, len, "=(debug command)")` and then
-   `lua_pcall(L, 0, 0, 0)`. The text `=(debug command)` sits in the data, one
-   `lea` points at it, and the two calls follow. Follow the two `E8` calls to
-   get both addresses. If that text is gone from this build, the fallback is a
-   byte pattern for each function.
-3. **Get the `lua_State`.** Inline-hook `lua_pcall` for one call: the first
-   argument is the state. The game calls it all the time, so one game frame is
-   enough. Then remove the hook, or keep it to know when Lua runs.
-4. **Run the probe on the game thread.** Calling Lua from the mod's own thread
-   closes the game. Legion's mod posts a window message and runs the call from
-   the game window's thread; the same works here.
-5. **Wire the answers to the effects**: `live` becomes
+## What still blocks the last step
+
+The Lua state exists: the string `assert` and the `_G` table with
+`assert -> luaB_assert` are in memory, and `tools/chain2.py` walks from the
+string to that table. What is missing is the address of the `lua_State`
+itself, and that is what `lua_run()` needs.
+
+The probe in `dll/lua.c` writes a breakpoint on every entry point above and
+takes the state from `rcx`. It is off by default: create
+`%LOCALAPPDATA%\watchdogs-lua-probe` to turn it on. In the test runs so far the
+breakpoints never fired, even with the game in the street and the HUD visible,
+so the live copy of the interpreter is still somewhere else, or the engine
+runs its scripts through another path.
+
+Next steps, in order:
+
+1. Put the breakpoint on the second copy of `luaV_execute` (+0xC90B10) and on
+   the Lua C-function dispatcher, and see which one fires.
+2. If none fires, find the engine's script tick on the call stack of a frame
+   and work down from there.
+3. Once `L` is known, check it against `tools/find_l.py`, which already
+   validates a candidate against the globals table.
+4. Then wire the answers to the effects: `live` becomes
    `loading == 0 && menu == 0 && !paused && (cinematic != 1 || pad in use)`,
    and `vehicle` becomes `IsEntityInVehicle(GetLocalPlayerEntityId())`.
 
-Steps 1 to 3 need the game running and the log on; the result is a few
-addresses, which then go into a table of known builds. Steps 4 and 5 are the
-Legion code again.
+## A note on testing
+
+The game runs elevated (its token is `TokenElevationTypeFull`). Windows blocks
+`SendInput` and `mouse_event` from a process at a lower level, so the test
+tools (`tools/key.ps1`, `click.ps1`, `press.ps1`) cannot drive the game from a
+normal shell. Three test switches exist for this:
+
+| File in `%LOCALAPPDATA%` | Effect |
+|---|---|
+| `watchdogs-autostart` | the mod presses Return and takes the focus itself |
+| `watchdogs-lua-probe` | the mod installs the Lua breakpoints |
+| `watchdogs-nodsx` | the mod skips DSX and the pad |
 
 ## Until then
 
