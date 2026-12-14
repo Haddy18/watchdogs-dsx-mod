@@ -488,8 +488,10 @@ static DWORD WINAPI mod_thread(LPVOID unused)
          * in a cinematic unless the pad is in use (a phone call plays like a
          * cinematic but the player still drives). */
         DWORD quiet = g_input_at ? now - (DWORD)g_input_at : 0xFFFFFFFF;
-        int live = g_focused && g_wnd != NULL && state_age < 3000 &&
-                   !state_loading && !state_menu && !state_paused &&
+        int have_state = state_age < 3000;
+        int live = g_focused && g_wnd != NULL && !state_loading;
+        if (have_state)
+            live = live && !state_menu && !state_paused &&
                    (state_cine != 1 || quiet <= INPUT_QUIET_MS);
         static int last_live = -1;
         if (live != last_live) {
