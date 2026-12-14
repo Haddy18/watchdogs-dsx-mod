@@ -4,3 +4,6 @@ dll/dsxhelper.exe
 *.o
 *.zip
 .freebuff/
+research/*.bin
+research/*.png
+.tmp/
