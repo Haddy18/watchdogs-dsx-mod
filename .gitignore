@@ -1,0 +1,6 @@
+dll/dinput8.dll
+dll/dsxhelper.exe
+*.exe
+*.o
+*.zip
+.freebuff/
