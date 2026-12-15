@@ -99,3 +99,7 @@ the old log is kept as `watchdogs-hook.log.prev`.
   comes from DSX as a PS4 or Xbox pad.
 - A test switch: create `%LOCALAPPDATA%\watchdogs-nodsx` to turn off DSX, the
   pad and the rumble, leaving only the window part. Delete it to turn them on.
+- Watch Dogs 1 does not run Lua in gameplay. To get the real game state
+  (vehicle, menu, pause, cinematic), load the small probe with NexusTools:
+  see [docs/nexustools.md](docs/nexustools.md). Without it, `F10` marks
+  car/foot and the window focus turns the triggers on and off.

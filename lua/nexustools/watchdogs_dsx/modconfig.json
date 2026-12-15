@@ -1,0 +1,16 @@
+{
+    "friendlyId": "watchdogs_dsx",
+    "name": "watchdogs-dsx state probe",
+    "author": "watchdogs-dsx",
+    "description": "Writes the game state (vehicle, loading, pause, menu, cinematic) to %LOCALAPPDATA%\\watchdogs-state.txt for the DSX adaptive trigger mod.",
+    "packs": [],
+    "version": "1.0.0",
+    "configVersion": 1,
+    "luaAutoStart": ["watchdogs_dsx/state.lua"],
+    "dominoAutoStart": [],
+    "donationUrl": "",
+    "minTntVersion": "1.0.0",
+    "authorProfileUrl": "",
+    "modsRecommendedBelowPriority": [],
+    "modProfileUrl": ""
+}
