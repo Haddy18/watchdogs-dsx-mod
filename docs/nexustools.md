@@ -49,6 +49,28 @@ dejar que RTSS se enganche a este juego: en su perfil
 solo dejan de inyectarse en `Watch_Dogs.exe`. Después hay que reiniciar RTSS y
 `RTSSHooksLoader64`.
 
+## Quitar el splash y la interfaz de NexusTools
+
+- Ventana de configuración previa (prelaunch): en
+  `%APPDATA%\Troplo\Nexus\settings.json`, `ModLoader_DisablePrelaunchWindow: true`.
+- Pantalla de carga `NomadSplash` y overlay dentro del juego: en
+  `Watch_Dogs\bin\cmdline.ini` (una opción por línea):
+
+  ```
+  nosplash
+  tnt_headless
+  ```
+
+  `nosplash` quita el splash; `tnt_headless` desactiva la interfaz de
+  NexusTools en el juego (los mods y scripts siguen cargando).
+
+## Resolución ultrawide
+
+NexusTools hace que el juego use `Documents\My Games\Watch_Dogs\GamerProfile.xml`
+(antes usaba el de la subcarpeta con el id de cuenta). Si el perfil nuevo se
+crea con 3840x1080, restaurar el bloque `<RenderProfile>` bueno: 5120x1440,
+`WindowMode="1"`, `Force16_9="0"`.
+
 ## Alternativa sin NexusTools
 
 El mod sigue funcionando sin este script: los gatillos se activan cuando la

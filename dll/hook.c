@@ -349,14 +349,22 @@ static DWORD WINAPI mod_thread(LPVOID unused)
         DWORD quiet = g_input_at ? now - (DWORD)g_input_at : 0xFFFFFFFF;
         int have_state = state_age < 3000;
         int live = g_focused && g_wnd != NULL;
-        if (have_state)
-            live = live && !state_loading && !state_menu && !state_paused &&
-                   (state_cine != 1 || quiet <= INPUT_QUIET_MS);
+        if (g_state_ok) {
+            /* Once the script has spoken, a stale file means it stopped:
+             * the game is paused, in a menu or loading.  Do not fall back to
+             * the window check there: that turned the triggers on and off
+             * every 3 s (the stale threshold). */
+            if (!have_state)
+                live = 0;
+            else
+                live = live && !state_loading && !state_menu && !state_paused &&
+                       (state_cine != 1 || quiet <= INPUT_QUIET_MS);
+        }
         static int last_live = -1;
         if (live != last_live) {
             last_live = live;
-            log_line("gate: live=%d menu=%d loading=%d paused=%d cine=%d quiet=%lu",
-                     live, state_menu, state_loading, state_paused, state_cine,
+            log_line("gate: live=%d have_state=%d menu=%d loading=%d paused=%d cine=%d quiet=%lu",
+                     live, have_state, state_menu, state_loading, state_paused, state_cine,
                      (unsigned long)quiet);
         }
         effects_set_live(live);

@@ -93,7 +93,7 @@ void config_load(void)
     g_cfg.fire_start = clamp(get("fire", "start", 3), 0, 9);
     g_cfg.fire_end = clamp(get("fire", "end", 6), 2, 8);
     g_cfg.fire_strength = clamp(get("fire", "strength", 7), 0, 8);
-    g_cfg.fire_auto = get_on("fire", "auto", 1);
+    g_cfg.fire_auto = get_on("fire", "auto", 0);
 
     g_cfg.veh_on = get_on("vehicle", "enabled", 1);
     g_cfg.brake_start = clamp(get("vehicle", "brake_start", 3), 0, 9);
