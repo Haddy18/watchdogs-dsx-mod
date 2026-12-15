@@ -489,9 +489,9 @@ static DWORD WINAPI mod_thread(LPVOID unused)
          * cinematic but the player still drives). */
         DWORD quiet = g_input_at ? now - (DWORD)g_input_at : 0xFFFFFFFF;
         int have_state = state_age < 3000;
-        int live = g_focused && g_wnd != NULL && !state_loading;
+        int live = g_focused && g_wnd != NULL;
         if (have_state)
-            live = live && !state_menu && !state_paused &&
+            live = live && !state_loading && !state_menu && !state_paused &&
                    (state_cine != 1 || quiet <= INPUT_QUIET_MS);
         static int last_live = -1;
         if (live != last_live) {

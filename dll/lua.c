@@ -73,6 +73,7 @@ static volatile LONG g_armed[TARGET_COUNT];
 static volatile LONG g_runs;
 static volatile DWORD g_last_run;
 static volatile DWORD g_last_arm;
+static volatile DWORD g_last_hit;
 
 /* Used when %LOCALAPPDATA%\watchdogs-state.lua is missing. */
 static const char k_default_script[] =
@@ -204,6 +205,7 @@ static LONG CALLBACK breakpoint_handler(EXCEPTION_POINTERS *ep)
     }
     InterlockedIncrement(&g_calls);
     InterlockedIncrement(&g_hits[i]);
+    g_last_hit = GetTickCount();
 
     DWORD old = 0;
     if (VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old)) {
