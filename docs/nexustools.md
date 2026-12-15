@@ -7,15 +7,17 @@ cada tick.
 
 ## Instalación
 
-1. Instala **NexusTools** desde NexusMods (mod 491) o desde kaverti.com.
+1. Instala **NexusTools** 1.1.14 en la carpeta del juego (ya está instalado en
+   este PC): su `bin/` en `Watch_Dogsin` y sus mods `tnt_trainer` y
+   `tnt_assets` en `Watch_Dogs\data_win64\mods\`.
 2. Copia la carpeta `watchdogs_dsx` de `lua/nexustools/` a
-   `Watch_Dogs\data_win64\mods\`.
+   `Watch_Dogs\data_win64\mods\` (ya está copiada).
 3. Abre el juego. Pulsa `Insert` para abrir el menú de NexusTools, ve a
    **Mods > watchdogs_dsx** y activa **Enable FileHook Workspace**.
 4. Entra en la partida. El script escribe `%LOCALAPPDATA%\watchdogs-state.txt`
    cada ~10 ticks con `loading`, `car`, `speed`, `clock`, `mode`, `cine` y
    `paused`.
-5. El mod (`dinput8.dll`) lee ese archivo y aplica la puerta de Legion:
+5. El mod (`watchdogs_dsx.asi`) lee ese archivo y aplica la puerta de Legion:
    gatillos apagados en menú, pausa y cinemática, y freno solo si el coche se
    mueve.
 
@@ -25,6 +27,13 @@ Con el juego en la calle, `watchdogs-state.txt` debe cambiar entre `car=0`
 (a pie) y `car=1` (en coche). Si no aparece, el script no se está cargando:
 revisa el log de NexusTools y que `modconfig.json` tenga
 `"luaAutoStart": ["watchdogs_dsx/state.lua"]`.
+
+## Conflicto con `dinput8.dll`
+
+NexusTools y el mod usaban el mismo nombre, `dinput8.dll`, en `bin/`. Ahora
+`dinput8.dll` es el de NexusTools y el mod se carga como `watchdogs_dsx.asi`
+con el `winmm.dll` (Ultimate ASI Loader) que el juego ya tenía para
+`WatchDogsFix.asi`. Los dos pueden estar activos a la vez.
 
 ## Alternativa sin NexusTools
 

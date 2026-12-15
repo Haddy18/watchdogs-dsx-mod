@@ -29,14 +29,15 @@ a reset, so the triggers go back to your own profile.
    the switches on for adaptive triggers, lights, and haptics and rumble.
 2. In DSX, give Watch Dogs a profile with the **PS4** or **Xbox** controller
    type. The PS5 profiles do not work: the game does not see that pad.
-3. Copy `dinput8.dll`, `dsxhelper.exe` and `watchdogs.ini` into
-   `Watch Dogs\bin`, next to `Watch_Dogs.exe`. All three files are needed.
+3. Copy `dinput8.dll` as `watchdogs_dsx.asi`, `dsxhelper.exe` and
+   `watchdogs.ini` into `Watch Dogsin`, next to `Watch_Dogs.exe`. All three
+   files are needed. The mod loads as an `.asi` through the game's `winmm.dll`
+   (Ultimate ASI Loader, already there for `WatchDogsFix.asi`), because
+   NexusTools uses the name `dinput8.dll` for itself.
 4. Start the game. The trigger effects come on by themselves.
 
-To remove the mod, delete `dinput8.dll` and `dsxhelper.exe` from `bin`.
+To remove the mod, delete `watchdogs_dsx.asi` and `dsxhelper.exe` from `bin`.
 
-The game already loads a `winmm.dll` (Ultimate ASI Loader) for `WatchDogsFix.asi`;
-the two do not touch each other.
 
 ## Keys
 
@@ -51,7 +52,7 @@ what the game offers and what is missing.
 
 ## Settings
 
-`watchdogs.ini`, next to `dinput8.dll`, holds every number. The mod reads it
+`watchdogs.ini`, next to `watchdogs_dsx.asi`, holds every number. The mod reads it
 when the game starts, so close the game, edit the file, and start again. Delete
 the file, or a line, to use the built-in defaults. `0` is off, `1` is on.
 
