@@ -23,6 +23,24 @@ static volatile LONG g_stop = 0;
 static char g_paths[MAX_PADS][PATH_LEN];
 static int g_path_count = 0;
 
+/* XInput fallback.  DSX opens the physical DualSense in exclusive mode, so
+ * CreateFile on its HID path fails with ACCESS_DENIED (5).  The game itself
+ * plays on the virtual pad DSX creates, which is an XInput controller, so the
+ * mod reads that one through xinput1_4.dll (loaded at run time). */
+typedef struct {
+    WORD wButtons;
+    BYTE bLeftTrigger, bRightTrigger;
+    SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+} XPad;
+typedef struct {
+    DWORD packet;
+    XPad pad;
+} XInputState;
+typedef DWORD(WINAPI *XInputGetState_t)(DWORD, XInputState *);
+static XInputGetState_t g_xinput_get = NULL;
+static volatile LONG g_xinput_slot = -1;
+static volatile LONG g_xinput_running = 0;
+
 static const GUID k_hid_guid = {
     0x4D1E55B2L, 0xF16F, 0x11CF,
     {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}
@@ -117,6 +135,83 @@ static void publish(const unsigned char *buf, int size, int ds5)
     }
 }
 
+static void xinput_load(void)
+{
+    const char *dlls[] = {"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"};
+    for (int i = 0; i < 3 && !g_xinput_get; i++) {
+        HMODULE m = LoadLibraryA(dlls[i]);
+        if (m)
+            g_xinput_get = (XInputGetState_t)GetProcAddress(m, "XInputGetState");
+    }
+}
+
+/* Publish the first connected XInput pad, but only while no HID pad is being
+ * read (if the real pad can be opened, that one is used). */
+static void xinput_poll_once(void)
+{
+    if (g_path_count > 0 || !g_xinput_get)
+        return;
+    for (DWORD i = 0; i < 4; i++) {
+        XInputState st;
+        memset(&st, 0, sizeof(st));
+        if (g_xinput_get(i, &st) != 0)
+            continue;
+        if ((LONG)i != g_xinput_slot) {
+            InterlockedExchange(&g_xinput_slot, (LONG)i);
+            log_line("pad: xinput slot %lu in use", (unsigned long)i);
+        }
+        PadState p;
+        memset(&p, 0, sizeof(p));
+        p.l2 = st.pad.bLeftTrigger;
+        p.r2 = st.pad.bRightTrigger;
+        p.lx = (int)((st.pad.sThumbLX + 32768) >> 8);
+        p.ly = (int)((st.pad.sThumbLY + 32768) >> 8);
+        p.rx = (int)((st.pad.sThumbRX + 32768) >> 8);
+        p.ry = (int)((st.pad.sThumbRY + 32768) >> 8);
+        unsigned int b = 0;
+        WORD w = st.pad.wButtons;
+        if (w & 0x4000) b |= PAD_SQUARE;
+        if (w & 0x1000) b |= PAD_CROSS;
+        if (w & 0x2000) b |= PAD_CIRCLE;
+        if (w & 0x8000) b |= PAD_TRIANGLE;
+        if (w & 0x0100) b |= PAD_L1;
+        if (w & 0x0200) b |= PAD_R1;
+        if (w & 0x0020) b |= PAD_SHARE;
+        if (w & 0x0010) b |= PAD_OPTIONS;
+        if (w & 0x0040) b |= PAD_L3;
+        if (w & 0x0080) b |= PAD_R3;
+        if (w & 0x0400) b |= PAD_PS;
+        if (p.l2 > 30) b |= PAD_L2;
+        if (p.r2 > 30) b |= PAD_R2;
+        p.buttons = b;
+        p.stamp = GetTickCount();
+        p.connected = 1;
+        EnterCriticalSection(&g_lock);
+        g_state = p;
+        LeaveCriticalSection(&g_lock);
+        return;
+    }
+    if (g_xinput_slot != -1) {
+        InterlockedExchange(&g_xinput_slot, -1);
+        log_line("pad: xinput pad gone");
+    }
+}
+
+static DWORD WINAPI xinput_thread(LPVOID unused)
+{
+    (void)unused;
+    xinput_load();
+    if (!g_xinput_get) {
+        log_line("pad: xinput not available");
+        return 0;
+    }
+    while (!g_stop) {
+        xinput_poll_once();
+        Sleep(8);
+    }
+    return 0;
+}
+
 static DWORD WINAPI read_thread(LPVOID argument)
 {
     char *path = (char *)argument;
@@ -198,9 +293,13 @@ int pad_start(void)
     memset(&g_state, 0, sizeof(g_state));
     g_state.connected = 0;
     pad_scan();
-    if (!g_path_count)
-        log_line("no pad found at start");
-    return g_path_count > 0;
+    if (!g_path_count) {
+        log_line("no HID pad at start; trying xinput");
+        HANDLE thread = CreateThread(NULL, 0, xinput_thread, NULL, 0, NULL);
+        if (thread)
+            CloseHandle(thread);
+    }
+    return 1;
 }
 
 void pad_stop(void)
