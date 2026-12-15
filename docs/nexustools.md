@@ -35,6 +35,19 @@ NexusTools y el mod usaban el mismo nombre, `dinput8.dll`, en `bin/`. Ahora
 con el `winmm.dll` (Ultimate ASI Loader) que el juego ya tenía para
 `WatchDogsFix.asi`. Los dos pueden estar activos a la vez.
 
+## Si el juego crashea al arrancar con NexusTools
+
+Síntoma: `Watch_Dogs.exe` crashea a los pocos segundos de salir el splash
+(0xc000041d, módulo desconocido). El volcado muestra el fallo dentro de
+`RTSSHooks64.dll` (RivaTuner Statistics Server / MSI Afterburner). Es un
+conflicto conocido de NexusTools con RTSS.
+
+Solución: en el perfil de RTSS para `Watch_Dogs.exe`, activar
+**Use Microsoft Detours API hooking** (`UseDetours=1`). En este PC está en
+`RivaTuner Statistics Server\Profiles\Watch_Dogs.exe.cfg`, copia del perfil
+`Global` con ese valor cambiado. Después hay que reiniciar RTSS (y
+`RTSSHooksLoader64`) y lanzar el juego.
+
 ## Alternativa sin NexusTools
 
 El mod sigue funcionando sin este script: los gatillos se activan cuando la
