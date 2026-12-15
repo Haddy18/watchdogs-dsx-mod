@@ -13,42 +13,82 @@ different code inside the game, but the DSX, pad and effect parts are the same.
 | L2 on foot, aiming | a hard wall over the whole pull (mode 21) |
 | L2 on foot, not aiming | a light wall, so the trigger never jumps back to the DSX profile |
 | R2 while aiming | a click at 30-60% (mode 22), one hit per press |
-| R2 on an automatic weapon | a buzz at a fixed rate (mode 23) |
+| R2 on an automatic weapon | a buzz at a fixed rate (mode 23), only with `auto = 1` |
 | R2 while aiming with L2 | a shorter, firmer click |
-| L2 in a car | brake: a firm wall from 30%, only while the car rolls |
+| L2 in a car | brake: a firm wall from 30%, only while the car moves |
 | R2 in a car | throttle: a soft wall in the first moment of the press |
 | Lightbar | blue idle, white aiming, red firing, orange in a car |
 | Haptics | shots, aim in/out, weapon switch, car on/off |
 
-The effects pause when the game window is not the active window. DSX then gets
-a reset, so the triggers go back to your own profile.
+The effects pause when the game window is not the active window, in a menu,
+on a loading screen, in a pause or in a cinematic. DSX then gets a reset, so
+the triggers go back to your own profile.
+
+The mod knows the real game state (on foot / in a car, speed, pause, menu,
+loading, cinematic) from a small Lua probe that runs inside the game through
+**NexusTools**.
+
+## Requirements
+
+- Windows, Watch Dogs (2014) v1.06.329
+- DSX 3 beta (tested on `3.2.0.13`)
+- A DualSense for haptics. A DualShock 4 has none, so the mod sends rumble
+  instead.
+- In DSX: the **PS4** or **Xbox** profile for this game. The PS5 profiles do
+  not work: the game does not see that virtual controller.
+- In DSX: **Settings → Networking → Mod system**, with the switches on for
+  adaptive triggers, lights, and haptics and rumble.
+- **NexusTools 1.1.14** installed in the game folder (needed for the Lua state
+  probe). Download it from
+  [NexusMods](https://www.nexusmods.com/watchdogs/mods/491?tab=files) or
+  [kaverti.com](https://www.kaverti.com/TroploNexusTools/Home).
+- An **ASI loader** named `winmm.dll` in `Watch_Dogs\bin`. The game's
+  `WatchDogsFix.asi` install already puts it there; keep it.
 
 ## Install
 
-1. Install DSX (Steam) and set **Settings → Networking → Mod system** on, with
-   the switches on for adaptive triggers, lights, and haptics and rumble.
-2. In DSX, give Watch Dogs a profile with the **PS4** or **Xbox** controller
-   type. The PS5 profiles do not work: the game does not see that pad.
-3. Copy `dinput8.dll` as `watchdogs_dsx.asi`, `dsxhelper.exe` and
-   `watchdogs.ini` into `Watch Dogsin`, next to `Watch_Dogs.exe`. All three
-   files are needed. The mod loads as an `.asi` through the game's `winmm.dll`
-   (Ultimate ASI Loader, already there for `WatchDogsFix.asi`), because
-   NexusTools uses the name `dinput8.dll` for itself.
-4. Start the game. The trigger effects come on by themselves.
+1. Download `watchdogs-dsx-1.0.0.zip` from the
+   [releases page](https://github.com/Haddy18/watchdogs-dsx-mod/releases).
+2. Install NexusTools in the game folder if you do not have it yet (see the
+   NexusTools page). The mod is loaded next to it, not instead of it.
+3. Copy `watchdogs_dsx.asi`, `dsxhelper.exe` and `watchdogs.ini` into
+   `Watch_Dogs\bin`, next to `Watch_Dogs.exe`.
+4. Copy the `watchdogs_dsx` folder into `Watch_Dogs\data_win64\mods\` (the
+   result is `data_win64\mods\watchdogs_dsx\modconfig.json`).
+5. Start the game. There is no key to press and no menu to open.
 
-To remove the mod, delete `watchdogs_dsx.asi` and `dsxhelper.exe` from `bin`.
+The NexusTools interface stays **hidden by default**: the Lua probe starts by
+itself (`luaAutoStart` in `modconfig.json`), the in-game Nexus menu only opens
+if you press `Insert`, `Pause` or `Ctrl+\`, and the prelaunch window can be
+turned off with `"ModLoader_DisablePrelaunchWindow": true` in
+`%APPDATA%\Troplo\Nexus\settings.json`.
 
+Do **not** add `tnt_headless` to `cmdline.ini`: in NexusTools 1.1.14 it
+crashes NexusTools and the game. See [docs/nexustools.md](docs/nexustools.md).
+
+To remove the mod, delete `watchdogs_dsx.asi` and `dsxhelper.exe` from `bin`,
+and `data_win64\mods\watchdogs_dsx`.
+
+## MSI Afterburner / RivaTuner (RTSS)
+
+If the game crashes a few seconds after the splash screen (0xc000041d, fault
+in `RTSSHooks64.dll`), RivaTuner Statistics Server is hooking the game and
+conflicts with NexusTools. Open the `Watch_Dogs.exe` profile in RTSS and set
+`EnableHooking=0` and `EnableOSD=0` in
+`RivaTuner Statistics Server\Profiles\Watch_Dogs.exe.cfg`, then restart RTSS
+and `RTSSHooksLoader64`. RTSS and Afterburner can stay open. Full steps are in
+[docs/nexustools.md](docs/nexustools.md).
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `F10` | tell the mod you got in or out of a car |
-| `F5` | write the state (`vehicle`, `focused`) to the log |
+| `F10` | tell the mod you got in or out of a car (only used without NexusTools) |
+| `F5` | write the state (`vehicle`, `focused`, `have_state`) to the log |
 
-The mod does not read the game's own state yet, so `F10` is the way to switch
-between on foot and in a car. See [docs/game-state.md](docs/game-state.md) for
-what the game offers and what is missing.
+With NexusTools running, the mod reads the car state, the speed and the
+pauses by itself. Without NexusTools, `F10` switches car/foot and the window
+focus turns the triggers on and off.
 
 ## Settings
 
@@ -70,7 +110,7 @@ the file, or a line, to use the built-in defaults. `0` is off, `1` is on.
 | `[idle] start` / `strength` | `0` / `2` | same meaning as above |
 | `[fire] enabled` | `1` | R2 effect while you aim |
 | `[fire] mode` / `start` / `end` / `strength` | `22` / `3` / `6` / `7` | the clack on R2 |
-| `[fire] auto` | `1` | an automatic weapon buzzes while R2 is down |
+| `[fire] auto` | `0` | `0` = one clack per press; `1` = an automatic weapon buzzes |
 | `[vehicle] enabled` | `1` | brake on L2 and throttle on R2 |
 | `[vehicle] brake_start` / `brake_strength` | `3` / `5` | brake wall |
 | `[vehicle] throttle_start` / `throttle_strength` | `5` / `2` | throttle wall |
@@ -89,10 +129,25 @@ the old log is kept as `watchdogs-hook.log.prev`.
 |---|---|
 | `mod loaded, process ...` | the game loaded the mod |
 | `window hooked: class=...` | the game window was found |
+| `lua: state file found` | the NexusTools probe is writing the state |
+| `gate: live=...` | triggers on/off and why |
+| `car: standing/moving/unknown` | brake wall follows the real speed |
 | `game focus: on/off` | the game window came to the front or lost it |
 | `manual toggle: car` | F10 |
 | `sent {...}` | a packet went to DSX |
 | `DSX replied: ...` | DSX answered a ping |
+
+## Build
+
+```bash
+cd dll
+./build.sh     # MinGW-w64 gcc; install it with: winget install BrechtSanders.WinLibs.POSIX.UCRT
+./install.sh   # copies the ASI, helper, ini and Lua probe into the game folder
+./package.sh   # makes the release zip in dist/
+```
+
+Game state notes are in [docs/nexustools.md](docs/nexustools.md) and
+[docs/game-state.md](docs/game-state.md).
 
 ## Notes
 
@@ -100,7 +155,10 @@ the old log is kept as `watchdogs-hook.log.prev`.
   comes from DSX as a PS4 or Xbox pad.
 - A test switch: create `%LOCALAPPDATA%\watchdogs-nodsx` to turn off DSX, the
   pad and the rumble, leaving only the window part. Delete it to turn them on.
-- Watch Dogs 1 does not run Lua in gameplay. To get the real game state
-  (vehicle, menu, pause, cinematic), load the small probe with NexusTools:
-  see [docs/nexustools.md](docs/nexustools.md). Without it, `F10` marks
-  car/foot and the window focus turns the triggers on and off.
+- The Lua calls match Watch Dogs build v1.06.329 and NexusTools 1.1.14. A game
+  or NexusTools update can change them.
+- The game must not run with BattlEye, as with any mod for this game.
+
+## License
+
+MIT. See `LICENSE`.

@@ -6,7 +6,7 @@
  * the real system DLL and then runs from inside the game: it reads the
  * controller, decides the effects and sends them to DSX.
  *
- * Keys: F10 = car / on foot (the game state is not read yet),
+ * Keys: F10 = car / on foot (fallback when NexusTools is not present),
  *       F5  = write one state line to the log.
  * The mod arms itself once the game window is up.
  */

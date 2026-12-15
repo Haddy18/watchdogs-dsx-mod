@@ -3,6 +3,9 @@ dll/dsxhelper.exe
 *.exe
 *.o
 *.zip
+dist/
+__pycache__/
+*.pyc
 .freebuff/
 research/*.bin
 research/*.png

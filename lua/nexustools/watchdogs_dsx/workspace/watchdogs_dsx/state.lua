@@ -2,15 +2,14 @@
 -- Runs inside the game world and writes %LOCALAPPDATA%\watchdogs-state.txt,
 -- the file read by watchdogs_dsx.asi.
 --
--- Keep the calls to the ones the NexusTools Trainer itself uses:
+-- Calls (all with the entity id as a string, never as a number):
 --   local a = GetLocalPlayerEntityId()
 --   local b = GetCurrentVehicleEntityId(a)
 --   local c = b and IsEntityInVehicle(a, b)
--- Calling these (or the undocumented GetVehicleSpeed / IsMoveableEntityPaused)
--- with an id converted to a number made them return nil; calling the wrong
--- ones with a string id crashed TroploNexusTools.ipe.  This script uses the
--- string id exactly like the Trainer and calls nothing else risky.
--- watchdogs-state-debug.txt records what each call answered.
+--   local v = GetVehicleSpeed(a)       -- in a car only
+-- Calling them with an id converted to a number made them return nil; calling
+-- other functions with a string id crashed TroploNexusTools.ipe, so this
+-- script calls nothing else.  watchdogs-state-debug.txt records the answers.
 
 local LOCAL = os.getenv("LOCALAPPDATA") or "C:\\Users\\Public"
 local STATE_FILE = LOCAL .. "\\watchdogs-state.txt"
@@ -27,13 +26,6 @@ end
 
 local INVALID_ID = "18446744073709551615"
 local INVALID = 1.8446744073709552e19
--- Test switch: %LOCALAPPDATA%\watchdogs-speed-test enables the speed probes.
-local SPEED_TEST = LOCAL .. "\\watchdogs-speed-test"
-local function speed_probe_on()
-    local f = io.open(SPEED_TEST, "r")
-    if f then f:close(); return true end
-    return false
-end
 
 local function raw_call(name, ...)
     local f = rawget(_G, name)
@@ -55,12 +47,6 @@ local function valid_entity(v)
     if tostring(v) == INVALID_ID then return false end
     local num = tonumber(v)
     return num ~= nil and num > 0 and num < INVALID
-end
-
-local function raw_str(...)
-    local v, why = raw_call(...)
-    if why then return tostring(why) end
-    return type(v) .. " " .. tostring(v)
 end
 
 local function trace(line)
@@ -116,21 +102,11 @@ local function write_state()
         else
             if debug_now then trace("no vehicle id: not in a vehicle") end
         end
-        if car == 1 and speed_probe_on() then
-            trace("probe: before GetVehicleSpeed(uid)")
+        if car == 1 then
+            -- Real vehicle speed.  If the call ever fails, speed stays -1
+            -- and the mod keeps the brake wall on while in a car.
             local sp = raw_call("GetVehicleSpeed", uid)
-            trace("probe: GetVehicleSpeed(uid)=" .. type(sp) .. " " .. tostring(sp))
             if as_num(sp) then speed = as_num(sp) end
-            if veh then
-                trace("probe: before GetVehicleSpeed(veh)")
-                local sp2 = raw_call("GetVehicleSpeed", veh)
-                trace("probe: GetVehicleSpeed(veh)=" .. type(sp2) .. " " .. tostring(sp2))
-                if speed < 0 and as_num(sp2) then speed = as_num(sp2) end
-            end
-            trace("probe: before IsMoveableEntityPaused(uid)")
-            local pz = raw_call("IsMoveableEntityPaused", uid)
-            trace("probe: IsMoveableEntityPaused(uid)=" .. type(pz) .. " " .. tostring(pz))
-            trace("probe: done")
         end
         if debug_now then trace("before clock/mode") end
         clock = as_num((raw_call("GetGameTime"))) or 0
