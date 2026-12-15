@@ -1,5 +1,7 @@
 # Watch Dogs DSX mod
 
+![Watch Dogs](docs/cover.jpg)
+
 Adaptive triggers, haptics and the lightbar for **Watch Dogs (2014)** on a
 DualSense or DualShock 4, through [DSX](https://store.steampowered.com/app/1812620/DSX/).
 
