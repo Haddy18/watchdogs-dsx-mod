@@ -24,6 +24,7 @@
 #include "log.h"
 #include "lua.h"
 #include "pad.h"
+#include "weapon.h"
 
 /* The game state comes from %LOCALAPPDATA%\watchdogs-state.txt, written by the
  * NexusTools script in data_win64\mods\watchdogs_dsx.  The mod does not touch
@@ -173,6 +174,7 @@ static DWORD file_age_ms(const char *path)
  * came later and may be missing in an old file. */
 typedef struct {
     int car, loading, paused, cine;   /* cine: -1 unknown, 0 no, 1 yes */
+    int gap;                          /* ms since the last game rumble call */
     double speed, clock;
     char mode[64];
 } GameState;
@@ -196,6 +198,7 @@ static int read_state_file(GameState *st, DWORD *age)
     memset(st, 0, sizeof(*st));
     st->car = -1;
     st->cine = -1;
+    st->gap = -1;
     char *tok = strtok(buf, " \r\n");
     while (tok) {
         char *eq = strchr(tok, '=');
@@ -212,6 +215,8 @@ static int read_state_file(GameState *st, DWORD *age)
                 st->speed = atof(v);
             else if (strcmp(tok, "clock") == 0)
                 st->clock = atof(v);
+            else if (strcmp(tok, "gap") == 0)
+                st->gap = atoi(v);
             else if (strcmp(tok, "cine") == 0)
                 st->cine = (v[0] == '?') ? -1 : atoi(v);
             else if (strcmp(tok, "mode") == 0) {
@@ -310,6 +315,10 @@ static DWORD WINAPI mod_thread(LPVOID unused)
                 effects_set_car_moving(st.speed < 0 ? -1 : (st.speed > 0.5 ? 1 : 0));
             }
         }
+
+        /* Read the player's gun in game memory: clip ammo down = one shot.
+         * This gives the exact shot time for pistols and automatic rifles. */
+        weapon_poll(now);
 
         int f5 = key_down(VK_F5);
         int f10 = key_down(VK_F10);

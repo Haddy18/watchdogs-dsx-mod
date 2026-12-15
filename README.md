@@ -12,8 +12,8 @@ different code inside the game, but the DSX, pad and effect parts are the same.
 |---|---|
 | L2 on foot, aiming | a hard wall over the whole pull (mode 21) |
 | L2 on foot, not aiming | a light wall, so the trigger never jumps back to the DSX profile |
-| R2 while aiming | a click at 30-60% (mode 22), one hit per press |
-| R2 on an automatic weapon | a buzz at a fixed rate (mode 23), only with `auto = 1` |
+| R2 while aiming, pistol | one click at 30-60% (mode 22) per shot |
+| R2 while aiming, automatic weapon | a buzz (mode 23) on every bullet at the shot rate, only with `auto = 1` |
 | R2 while aiming with L2 | a shorter, firmer click |
 | L2 in a car | brake: a firm wall from 30%, only while the car moves |
 | R2 in a car | throttle: a soft wall in the first moment of the press |
@@ -26,7 +26,10 @@ the triggers go back to your own profile.
 
 The mod knows the real game state (on foot / in a car, speed, pause, menu,
 loading, cinematic) from a small Lua probe that runs inside the game through
-**NexusTools**.
+**NexusTools**. It detects each shot by reading the clip ammo of the current
+weapon in game memory: a drop of one means a bullet left the gun. A slow gap
+between shots (a pistol) gives one click per shot; a short gap (a rifle or SMG)
+gives a buzz per bullet.
 
 ## Requirements
 
@@ -47,7 +50,7 @@ loading, cinematic) from a small Lua probe that runs inside the game through
 
 ## Install
 
-1. Download `watchdogs-dsx-1.0.0.zip` from the
+1. Download `watchdogs-dsx-1.1.0.zip` from the
    [releases page](https://github.com/Haddy18/watchdogs-dsx-mod/releases).
 2. Install NexusTools in the game folder if you do not have it yet (see the
    NexusTools page). The mod is loaded next to it, not instead of it.
@@ -110,7 +113,7 @@ the file, or a line, to use the built-in defaults. `0` is off, `1` is on.
 | `[idle] start` / `strength` | `0` / `2` | same meaning as above |
 | `[fire] enabled` | `1` | R2 effect while you aim |
 | `[fire] mode` / `start` / `end` / `strength` | `22` / `3` / `6` / `7` | the clack on R2 |
-| `[fire] auto` | `0` | `0` = one clack per press; `1` = an automatic weapon buzzes |
+| `[fire] auto` | `1` | `0` = one clack per shot; `1` = an automatic weapon buzzes per bullet |
 | `[vehicle] enabled` | `1` | brake on L2 and throttle on R2 |
 | `[vehicle] brake_start` / `brake_strength` | `3` / `5` | brake wall |
 | `[vehicle] throttle_start` / `throttle_strength` | `5` / `2` | throttle wall |

@@ -36,13 +36,20 @@ static int k_right_fire[3];     /* pistol: wall at 30-60%, firm clack */
 /* Mode and value count come from the ini; feedback uses two values. */
 static int g_aim_mode = 21, g_aim_n = 2;
 static int g_fire_mode = 22, g_fire_n = 3;
-/* Automatic weapons use mode 23 (a wall that buzzes while R2 is down).
- * Legion followed the game's own rumble to learn the time between two shots.
- * Watch Dogs 1 does not get that here, so the buzz keeps one fixed rate. */
+/* Automatic weapons use mode 23 (VIBRATION / Automatic gun): the trigger arm
+ * strikes against the finger at the given frequency.  With one strike per
+ * shot, the trigger kicks back on every bullet, like Far Cry 6 or Watch Dogs
+ * Legion on PS5.  The Lua probe counts the game's CameraShakeAndGamePadRumble
+ * calls and puts the gap between two calls in the state file: a small gap
+ * (under AUTO_GAP_MS) means the weapon is firing automatic, and the frequency
+ * is 1000 / gap Hz.  With no small gap (a pistol), mode 22 gives one clack. */
 static const int k_right_fire_zone = 1;
 static const int k_right_fire_amplitude = 5;
-#define FIRE_HZ_DEFAULT 35
-#define FIRE_HZ_FIXED 35
+#define FIRE_HZ_DEFAULT 10     /* 600 rpm */
+#define FIRE_HZ_MIN 5
+#define FIRE_HZ_MAX 20
+#define AUTO_GAP_MS 170
+#define AUTO_MIN_GAP_MS 25
 
 /* No effect on this trigger: ask DSX to take it back. */
 #define TRIGGER_L_OFF dsx_trigger(DSX_SIDE_LEFT, DSX_TRIGGER_OFF, NULL, 0)
@@ -123,6 +130,10 @@ static int g_left_sent = -1;
 static DWORD g_aim_since = 0;      /* when the aim started */
 static DWORD g_aim_low_since = 0;  /* first moment of the near release */
 static int g_fire_hz = -1;     /* frequency sent for an automatic weapon */
+static int g_shot_gap = -1;    /* ms since the last shot of the game */
+static DWORD g_shot_gap_at = 0; /* when g_shot_gap was received */
+static int g_shot_kick = 0;    /* a bullet left the gun, resend the effect */
+static int g_auto_state = -1;  /* -1 unknown, 0 single clack, 1 automatic */
 static int g_right_sent = -1;
 static int g_color_sent = -1;
 static DWORD g_last_send = 0;
@@ -199,6 +210,17 @@ int effects_vehicle(void)
     return g_vehicle;
 }
 
+void effects_set_shot_gap(int gap_ms)
+{
+    g_shot_gap = gap_ms;
+    g_shot_gap_at = GetTickCount();
+}
+
+void effects_shot_fired(void)
+{
+    g_shot_kick = 1;
+}
+
 void effects_set_vehicle(int on)
 {
     on = on ? 1 : 0;
@@ -228,6 +250,7 @@ void effects_clear(void)
     g_aim_since = 0;
     g_aim_low_since = 0;
     g_fire_hz = -1;
+    g_auto_state = -1;
     g_idle = 1;
     g_aiming = 0;
     g_firing = 0;
@@ -277,12 +300,37 @@ static void apply_triggers(const PadState *state, int aim, int fire, DWORD now)
         right_kind = -1;
     g_idle = 0;
 
-    /* Automatic weapon: the trigger buzzes while R2 is down. */
+    /* Automatic weapon: mode 23 at the shot cadence.  A pistol (shots far
+     * apart) keeps the single clack of mode 22.  A gap older than 350 ms is
+     * stale: the burst already ended. */
+    int shot_gap = g_shot_gap;
+    if (shot_gap >= 0 && now - g_shot_gap_at > 350)
+        shot_gap = -1;
     int fire_hz = 0;
-    if (right_kind == 2 && g_cfg.fire_auto)
-        fire_hz = FIRE_HZ_FIXED;
+    int auto_state = 0;
+    if (right_kind == 2 && g_cfg.fire_auto &&
+        shot_gap >= AUTO_MIN_GAP_MS && shot_gap < AUTO_GAP_MS) {
+        fire_hz = 1000 / shot_gap;
+        if (fire_hz < FIRE_HZ_MIN)
+            fire_hz = FIRE_HZ_MIN;
+        if (fire_hz > FIRE_HZ_MAX)
+            fire_hz = FIRE_HZ_MAX;
+        auto_state = 1;
+    }
+    int auto_switched = 0;
+    if (right_kind == 2 && auto_state != g_auto_state) {
+        g_auto_state = auto_state;
+        auto_switched = 1;
+        if (auto_state)
+            log_line("fire: automatic gap=%d ms hz=%d", shot_gap, fire_hz);
+        else
+            log_line("fire: single clack gap=%d ms", shot_gap);
+    }
 
+    int kick = g_shot_kick;
+    g_shot_kick = 0;
     int changed = (left_kind != g_left_sent) || (right_kind != g_right_sent) ||
+                  auto_switched || (right_kind == 2 && kick) ||
                   (right_kind == 2 && fire_hz && fire_hz != g_fire_hz);
     if (!changed && now - g_last_send < RESEND_MS)
         return;
