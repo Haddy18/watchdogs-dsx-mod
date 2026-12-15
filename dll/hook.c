@@ -270,6 +270,7 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     int state_loading = 0, state_menu = 0, state_paused = 0, state_cine = -1;
     double prev_clock = 0;
     DWORD last_clock_move = 0;
+    DWORD last_state_write = 0;
     static DWORD last_win_check = 0;
     while (g_running) {
         DWORD now = GetTickCount();
@@ -289,17 +290,19 @@ static DWORD WINAPI mod_thread(LPVOID unused)
                 state_loading = st.loading;
                 state_menu = strstr(st.mode, "MainMenu") != NULL;
                 state_cine = st.cine;
-                if (st.clock > 0) {
-                    /* The script writes the file slower than we read it, so
-                     * two reads can show the same clock.  Only a clock that
-                     * stays still for 2 s means the game is paused; otherwise
-                     * the triggers were reset every half second. */
-                    if (prev_clock == 0 || st.clock != prev_clock) {
+                /* Only look at the clock when the script wrote a new file.
+                 * Reading the same file twice used to look like a paused
+                 * game and reset the triggers every few seconds. */
+                DWORD written = now - age;
+                if (written != last_state_write) {
+                    last_state_write = written;
+                    if (st.clock > 0 && st.clock != prev_clock) {
                         prev_clock = st.clock;
-                        last_clock_move = now;
+                        last_clock_move = written;
                     }
-                    state_paused = (last_clock_move && now - last_clock_move > 2000);
                 }
+                if (st.clock > 0 && last_clock_move)
+                    state_paused = (now - last_clock_move > 1500);
                 effects_set_vehicle(st.car);
                 effects_set_car_moving((st.speed > 0.5 || st.speed < -0.5) ? 1 : 0);
             }

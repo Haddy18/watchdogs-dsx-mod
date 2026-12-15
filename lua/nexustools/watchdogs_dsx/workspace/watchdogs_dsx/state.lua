@@ -133,6 +133,8 @@ end
 
 function s:OnUpdate()
     n = n + 1
-    if n % 10 ~= 0 then return end
+    -- Write nearly every tick: the mod reads the file every 250 ms and treats
+    -- a missing update as a pause.
+    if n % 2 ~= 0 then return end
     write_state()
 end
