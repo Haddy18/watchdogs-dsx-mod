@@ -20,6 +20,11 @@ local s = Script("watchdogs_dsx_state")
 local n = 0
 local last_id_raw = nil
 
+do
+    local f = io.open(DEBUG_FILE, "w")
+    if f then f:write("script loaded\n"); f:close() end
+end
+
 local INVALID_ID = "18446744073709551615"
 local INVALID = 1.8446744073709552e19
 
