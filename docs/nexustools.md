@@ -39,14 +39,15 @@ con el `winmm.dll` (Ultimate ASI Loader) que el juego ya tenía para
 
 Síntoma: `Watch_Dogs.exe` crashea a los pocos segundos de salir el splash
 (0xc000041d, módulo desconocido). El volcado muestra el fallo dentro de
-`RTSSHooks64.dll` (RivaTuner Statistics Server / MSI Afterburner). Es un
-conflicto conocido de NexusTools con RTSS.
+`RTSSHooks64.dll+0x81d90` (RivaTuner Statistics Server / MSI Afterburner). Es
+un conflicto conocido de NexusTools con RTSS.
 
-Solución: en el perfil de RTSS para `Watch_Dogs.exe`, activar
-**Use Microsoft Detours API hooking** (`UseDetours=1`). En este PC está en
-`RivaTuner Statistics Server\Profiles\Watch_Dogs.exe.cfg`, copia del perfil
-`Global` con ese valor cambiado. Después hay que reiniciar RTSS (y
-`RTSSHooksLoader64`) y lanzar el juego.
+El modo Detours (`UseDetours=1`) no lo arregló. La solución que funciona es no
+dejar que RTSS se enganche a este juego: en su perfil
+`RivaTuner Statistics Server\Profiles\Watch_Dogs.exe.cfg` poner
+`EnableHooking=0` y `EnableOSD=0`. RTSS y Afterburner pueden seguir abiertos;
+solo dejan de inyectarse en `Watch_Dogs.exe`. Después hay que reiniciar RTSS y
+`RTSSHooksLoader64`.
 
 ## Alternativa sin NexusTools
 
