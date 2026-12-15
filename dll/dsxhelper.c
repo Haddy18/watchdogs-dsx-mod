@@ -29,7 +29,7 @@
 
 #include "dsx_queue.h"
 
-#define ALIVE_MS 10000
+#define ALIVE_MS 30000
 #define PING_MS 5000
 #define PIPE_NAME "\\\\.\\pipe\\DSX.Mod.v1"
 #define IO_TIMEOUT_MS 400

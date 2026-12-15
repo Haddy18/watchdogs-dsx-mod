@@ -136,6 +136,10 @@ static int hook_window(void)
             log_line("window hooked: class=%s title=\"%s\" old=%p", cls, title, (void *)old);
             return old ? 1 : 0;
         }
+        /* Keep the DSX helper alive while the splash/loading lasts: this loop
+         * can run for tens of seconds before the game window exists, and the
+         * helper exits when the heartbeat goes stale. */
+        dsx_touch();
         Sleep(200);
     }
     log_line("game window not found");
