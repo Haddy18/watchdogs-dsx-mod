@@ -1,13 +1,11 @@
 #ifndef WDL_LUA_H
 #define WDL_LUA_H
 
-/* Small bridge to the game's own Lua.
- *
- * lua_probe_init() waits for Disrupt_b64.dll to settle, then hooks lua_pcall
- * to learn the lua_State the game uses.  lua_run() must be called on the game
- * thread (the window message does that); it compiles and runs one script in
- * that state.
- */
+/* Old bridge into the game's Lua, now disabled (stub): NexusTools' ScriptHook
+ * runs the state script in gameplay and writes %LOCALAPPDATA%\watchdogs-state.txt.
+ * The mod must not patch the game's Lua with breakpoints again: it crashes
+ * Disrupt_b64.dll while NexusTools is using the same engine. */
+
 
 void lua_probe_init(void);
 void lua_probe_tick(void);

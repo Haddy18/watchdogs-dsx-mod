@@ -25,15 +25,10 @@
 #include "lua.h"
 #include "pad.h"
 
-/* Posted to the game window so the Lua call runs on the game's own thread. */
-#define WM_RUN_LUA (WM_APP + 1)
-#define WM_RUN_STATE (WM_APP + 2)
-
-/* The state script asks the game what it is doing and writes the answer to
- * %LOCALAPPDATA%\watchdogs-state.txt.  GetCurrentVehicleEntityId returns the
- * invalid id (2^64-1) when the player is on foot. */
-static char g_state_script[2048];
-static volatile LONG g_state_busy;
+/* The game state comes from %LOCALAPPDATA%\watchdogs-state.txt, written by the
+ * NexusTools script in data_win64\mods\watchdogs_dsx.  The mod does not touch
+ * the game's Lua engine itself: its old Lua breakpoints now clash with the
+ * NexusTools ScriptHook and crash Disrupt_b64.dll. */
 static int g_state_ok;
 
 /* 1 when the named file exists in %LOCALAPPDATA%: used as a test switch. */
@@ -115,29 +110,11 @@ static HWND find_game_window(void)
     return found;
 }
 
-/* A probe script, left here for the window thread to run. */
-static char g_script[8192];
-static volatile LONG g_script_ready;
-
 static LRESULT CALLBACK game_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_ACTIVATEAPP) {
         g_focused = wp ? 1 : 0;
         log_line("game focus: %s", wp ? "on" : "off");
-    }
-    if (msg == WM_RUN_STATE) {
-        int err = -2;
-        lua_run(g_state_script, &err);
-        InterlockedExchange(&g_state_busy, 0);
-        if (err)
-            log_line("lua: state script err=%d", err);
-    }
-    if (msg == WM_RUN_LUA) {
-        int err = -2;
-        int ok = lua_run(g_script, &err);
-        InterlockedExchange(&g_script_ready, 0);
-        log_line("lua: run %s (err=%d) state=%p calls=%d which=%d", ok ? "ok" : "failed", err,
-                 lua_state(), lua_calls(), lua_which());
     }
     if (g_old_proc)
         return CallWindowProcA(g_old_proc, hwnd, msg, wp, lp);
@@ -168,111 +145,6 @@ static int hook_window(void)
 static int key_down(int vk)
 {
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
-}
-
-static void probe_lua(void);
-
-static DWORD WINAPI lua_thread_main(LPVOID unused)
-{
-    (void)unused;
-    lua_probe_init();
-    for (;;) {
-        Sleep(200);
-        lua_probe_tick();
-    }
-    return 0;
-}
-
-/* What the probe asks the game, written to %LOCALAPPDATA%\watchdogs-lua.txt.
- * It only looks at the environment: nothing of the game is called yet. */
-static const char *k_probe_script =
-    "local path = '%s'\n"
-    "local out = {}\n"
-    "local function add(s) out[#out + 1] = s end\n"
-    "add('_VERSION= ' .. tostring(_VERSION))\n"
-    "local names = {'GetLocalPlayerEntityId', 'IsEntityInVehicle',"
-    " 'GetCurrentVehicleEntityId', 'GetVehicleSpeed', 'IsMoveableEntityMoving',"
-    " 'IsLoadingScreenDisplayed', 'GetCurrentGameModeName', 'GetGameTime',"
-    " 'IsPlayerInCombat', 'IsPlayerAiming'}\n"
-    "for _, n in ipairs(names) do\n"
-    "  local v = rawget(_G, n)\n"
-    "  add(n .. ' = ' .. type(v))\n"
-    "end\n"
-    "local n = 0\n"
-    "for k, v in pairs(_G) do\n"
-    "  if type(v) == 'function' then n = n + 1 end\n"
-    "end\n"
-    "add('global functions = ' .. n)\n"
-    "local f = io.open(path, 'w')\n"
-    "if f then f:write(table.concat(out, '\\n')) f:close() end\n";
-
-/* Called from the mod loop: hand the script to the window thread. */
-static void probe_lua(void)
-{
-    const char *local = getenv("LOCALAPPDATA");
-    char path[MAX_PATH];
-    snprintf(path, sizeof(path), "%s/watchdogs-lua.txt", local ? local : ".");
-    for (char *p = path; *p; p++)
-        if (*p == '\\')
-            *p = '/';
-    /* A file in %LOCALAPPDATA% replaces the built-in script, so it can be
-     * changed without a rebuild. */
-    char file[MAX_PATH];
-    snprintf(file, sizeof(file), "%s/watchdogs-lua-probe.lua", local ? local : ".");
-    FILE *in = fopen(file, "rb");
-    if (in) {
-        size_t got = fread(g_script, 1, sizeof(g_script) - 1, in);
-        fclose(in);
-        g_script[got] = 0;
-        log_line("lua: script from %s (%d bytes)", file, (int)got);
-    } else {
-        snprintf(g_script, sizeof(g_script), k_probe_script, path);
-    }
-    InterlockedExchange(&g_script_ready, 1);
-    if (g_wnd)
-        PostMessageA(g_wnd, WM_RUN_LUA, 0, 0);
-    else
-        log_line("lua: no window for the probe");
-}
-
-static void build_state_script(void)
-{
-    const char *local = getenv("LOCALAPPDATA");
-    char path[MAX_PATH];
-    snprintf(path, sizeof(path), "%s\\watchdogs-state.txt", local ? local : ".");
-    for (char *p = path; *p; p++)
-        if (*p == '\\')
-            *p = '/';
-    snprintf(g_state_script, sizeof(g_state_script),
-        "local out = {}\n"
-        "local function add(k, v) out[#out+1] = k .. '=' .. tostring(v) end\n"
-        "local id = nil\n"
-        "pcall(function() id = GetLocalPlayerEntityId() end)\n"
-        "local car, speed = 0, 0\n"
-        "if id then\n"
-        "  local veh = nil\n"
-        "  pcall(function() veh = GetCurrentVehicleEntityId(id) end)\n"
-        "  if veh and veh < 1e18 then car = 1 end\n"
-        "  pcall(function() speed = GetVehicleSpeed(id) or 0 end)\n"
-        "end\n"
-        "local loading = 0\n"
-        "pcall(function() local l = IsLoadingScreenDisplayed() if l and l ~= 0 then loading = 1 end end)\n"
-        "local clock = 0\n"
-        "pcall(function() clock = GetGameTime() or 0 end)\n"
-        "local mode = ''\n"
-        "pcall(function() mode = tostring(GetCurrentGameModeName()) end)\n"
-        "local cine = '?'\n"
-        "pcall(function() cine = tostring(IsNarrativePlayingInTheQueue()) end)\n"
-        "local paused = 0\n"
-        "if id then pcall(function() paused = IsMoveableEntityPaused(id) or 0 end) end\n"
-        "add('car', car) add('loading', loading) add('speed', speed) add('clock', clock)\n"
-        "add('mode', mode) add('cine', cine) add('paused', paused)\n"
-        "local iolib = rawget(_G, 'io')\n"
-        "if iolib then\n"
-        "  local f = iolib.open('%s', 'w')\n"
-        "  if f then f:write(table.concat(out, ' ')) f:close() end\n"
-        "end\n",
-        path);
 }
 
 /* Age of a file in milliseconds, 0xFFFFFFFF when it is missing. */
@@ -358,7 +230,6 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     config_load();
     log_open();
     log_line("mod loaded, process %lu", GetCurrentProcessId());
-    build_state_script();
 
     /* Test switch: a file in %LOCALAPPDATA% turns off the DSX side, so the
      * game can be watched with only the pad loop running. */
@@ -381,14 +252,6 @@ static DWORD WINAPI mod_thread(LPVOID unused)
 
     hook_window();
 
-    /* The Lua bridge is the game state: it reads vehicle, loading and menu
-     * from the engine once a second. */
-    {
-        HANDLE lua_thread = CreateThread(NULL, 0, lua_thread_main, NULL, 0, NULL);
-        if (lua_thread)
-            CloseHandle(lua_thread);
-    }
-
     /* Test helper: %LOCALAPPDATA%\watchdogs-autostart makes the mod press
      * Return until Lua answers.  Windows blocks keys from a lower privilege
      * process, so this is the only way to leave the splash while testing. */
@@ -397,7 +260,7 @@ static DWORD WINAPI mod_thread(LPVOID unused)
     DWORD last_focus = 0;
     int auto_tries = 0;
 
-    static int f5_held = 0, f10_held = 0, f6_held = 0;
+    static int f5_held = 0, f10_held = 0;
     DWORD last_state_post = 0, last_state_read = 0;
     DWORD state_age = 0xFFFFFFFF;
     int state_loading = 0, state_menu = 0, state_paused = 0, state_cine = -1;
@@ -431,20 +294,16 @@ static DWORD WINAPI mod_thread(LPVOID unused)
         }
 
         int f5 = key_down(VK_F5);
-        int f6 = key_down(VK_F6);
         int f10 = key_down(VK_F10);
         if (f5 && !f5_held)
-            log_line("state: vehicle=%d focused=%d lua=%p calls=%d which=%d", effects_vehicle(),
-                     g_focused ? 1 : 0, lua_state(), lua_calls(), lua_which());
+            log_line("state: vehicle=%d focused=%d have_state=%d", effects_vehicle(),
+                     g_focused ? 1 : 0, g_state_ok);
         if (f10 && !f10_held) {
             effects_toggle_vehicle();
             log_line("manual toggle: %s", effects_vehicle() ? "car" : "on foot");
         }
-        if (f6 && !f6_held && !g_script_ready)
-            probe_lua();
         f5_held = f5;
         f10_held = f10;
-        f6_held = f6;
 
         /* The game pauses when its window is not active, and a lower privilege
          * process cannot give it focus.  From inside the game it can. */
@@ -463,7 +322,7 @@ static DWORD WINAPI mod_thread(LPVOID unused)
             }
         }
 
-        if (autostart && !lua_state() && now - started > 8000 && auto_tries < 20) {
+        if (autostart && !g_state_ok && now - started > 8000 && auto_tries < 20) {
             auto_tries++;
             keybd_event(VK_RETURN, 0x1C, 0, 0);
             Sleep(60);
