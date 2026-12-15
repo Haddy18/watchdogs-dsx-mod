@@ -1,11 +1,16 @@
 -- watchdogs-dsx state probe for NexusTools (Watch Dogs 1).
--- Runs on every update tick inside the game world and writes
--- %LOCALAPPDATA%\watchdogs-state.txt, the file read by watchdogs_dsx.asi.
+-- Runs inside the game world and writes %LOCALAPPDATA%\watchdogs-state.txt,
+-- the file read by watchdogs_dsx.asi.
 --
--- NexusTools returns entity ids as strings ("10074736894400043386") and the
--- native getters take them as strings too; passing a Lua number loses the low
--- bits and the call returns nil.  watchdogs-state-debug.txt records the raw
--- answer of every call.
+-- Keep the calls to the ones the NexusTools Trainer itself uses:
+--   local a = GetLocalPlayerEntityId()
+--   local b = GetCurrentVehicleEntityId(a)
+--   local c = b and IsEntityInVehicle(a, b)
+-- Calling these (or the undocumented GetVehicleSpeed / IsMoveableEntityPaused)
+-- with an id converted to a number made them return nil; calling the wrong
+-- ones with a string id crashed TroploNexusTools.ipe.  This script uses the
+-- string id exactly like the Trainer and calls nothing else risky.
+-- watchdogs-state-debug.txt records what each call answered.
 
 local LOCAL = os.getenv("LOCALAPPDATA") or "C:\\Users\\Public"
 local STATE_FILE = LOCAL .. "\\watchdogs-state.txt"
@@ -21,9 +26,9 @@ local INVALID = 1.8446744073709552e19
 local function raw_call(name, ...)
     local f = rawget(_G, name)
     if type(f) ~= "function" then return nil, "missing" end
-    local ok, a, b = pcall(f, ...)
-    if not ok then return nil, "err: " .. tostring(a) end
-    return a, b
+    local res = { pcall(f, ...) }
+    if not res[1] then return nil, "err: " .. tostring(res[2]) end
+    return res[2], res[3]
 end
 
 local function as_num(v)
@@ -46,63 +51,74 @@ local function raw_str(...)
     return type(v) .. " " .. tostring(v)
 end
 
-local function write_debug(id_raw, vals)
+local function trace(line)
+    local f = io.open(DEBUG_FILE, "a")
+    if f then f:write(line .. "\n"); f:close() end
+end
+
+local function write_debug(id_raw, vals, extra)
     local f = io.open(DEBUG_FILE, "w")
     if not f then return end
     local lines = {
         "GetLocalPlayerEntityId: " .. tostring(id_raw) .. " (" .. type(id_raw) .. ")",
-        "GetCurrentVehicleEntityId: " .. raw_str("GetCurrentVehicleEntityId", id_raw),
-        "GetVehicleSpeed: " .. raw_str("GetVehicleSpeed", id_raw),
-        "IsMoveableEntityPaused: " .. raw_str("IsMoveableEntityPaused", id_raw),
-        "IsEntityInVehicle: " .. raw_str("IsEntityInVehicle", id_raw),
-        "IsLoadingScreenDisplayed: " .. raw_str("IsLoadingScreenDisplayed"),
-        "GetGameTime: " .. raw_str("GetGameTime"),
-        "GetCurrentGameModeName: " .. raw_str("GetCurrentGameModeName"),
-        "IsNarrativePlayingInTheQueue: " .. raw_str("IsNarrativePlayingInTheQueue"),
-        string.format("state: car=%s speed=%s clock=%s mode=%s cine=%s paused=%s",
-            tostring(vals.car), tostring(vals.speed), tostring(vals.clock),
-            tostring(vals.mode), tostring(vals.cine), tostring(vals.paused)),
+        "GetCurrentVehicleEntityId: " .. tostring(extra.veh),
+        "IsEntityInVehicle: " .. tostring(extra.inv),
+        "IsLoadingScreenDisplayed: " .. tostring(extra.loading),
+        "GetGameTime: " .. tostring(extra.clock),
+        "GetCurrentGameModeName: " .. tostring(extra.mode),
+        string.format("state: loading=%s id=%s car=%s speed=%s clock=%s mode=%s paused=%s",
+            tostring(vals.loading), tostring(id_raw), tostring(vals.car), tostring(vals.speed),
+            tostring(vals.clock), tostring(vals.mode), tostring(vals.paused)),
     }
     f:write(table.concat(lines, "\n"))
     f:close()
 end
 
 local function write_state()
-    local loading = as_num((raw_call("IsLoadingScreenDisplayed")))
+    local debug_now = (n == 0) or (n % 120 == 0)
+    if n == 0 then
+        local h = io.open(DEBUG_FILE, "w")
+        if h then h:write("trace start\n"); h:close() end
+    end
+
+    local loading = as_num((raw_call("IsLoadingScreenDisplayed"))) or 0
     local id_raw = raw_call("GetLocalPlayerEntityId")
     if valid_entity(id_raw) then last_id_raw = id_raw end
     local uid = valid_entity(id_raw) and id_raw or last_id_raw
 
-    local car, speed, clock, paused, cine = 0, 0, 0, 0, -1
+    local car = 0
+    local clock = 0
     local mode = "-"
+    local veh, inv = nil, nil
     if loading == 0 and uid then
-        local veh = raw_call("GetCurrentVehicleEntityId", uid)
-        if valid_entity(veh) then car = 1 end
-        if car == 0 then
-            local inv = as_num((raw_call("IsEntityInVehicle", uid)))
-            if inv == 1 then car = 1 end
+        if debug_now then trace("before GetCurrentVehicleEntityId uid=" .. tostring(uid)) end
+        veh = raw_call("GetCurrentVehicleEntityId", uid)
+        if debug_now then trace("veh=" .. type(veh) .. " " .. tostring(veh)) end
+        if valid_entity(veh) then
+            car = 1
+            if debug_now then trace("before IsEntityInVehicle") end
+            inv = raw_call("IsEntityInVehicle", uid, veh)
+            if debug_now then trace("inv=" .. type(inv) .. " " .. tostring(inv)) end
+            if as_num(inv) == 0 then car = 0 end
+        else
+            if debug_now then trace("no vehicle id: not in a vehicle") end
         end
-        speed = as_num((raw_call("GetVehicleSpeed", uid))) or 0
-        if speed == 0 and valid_entity(veh) then
-            speed = as_num((raw_call("GetVehicleSpeed", veh))) or 0
-        end
-        paused = as_num((raw_call("IsMoveableEntityPaused", uid))) or 0
+        if debug_now then trace("before clock/mode") end
         clock = as_num((raw_call("GetGameTime"))) or 0
         local m = raw_call("GetCurrentGameModeName")
         if type(m) == "string" and m ~= "" then mode = m end
-        cine = as_num((raw_call("IsNarrativePlayingInTheQueue"))) or -1
     end
 
-    local vals = {car = car, speed = speed, clock = clock, mode = mode, cine = cine, paused = paused}
+    local vals = {loading = loading, car = car, speed = 0, clock = clock, mode = mode, paused = 0}
     local uid_num = tonumber(uid) or -1
     local f = io.open(STATE_FILE, "w")
     if f then
         f:write(string.format("loading=%d id=%.0f car=%d speed=%.4f clock=%.4f mode=%s cine=%d paused=%d",
-            loading or 0, uid_num, car, speed, clock, mode, cine, paused))
+            loading, uid_num, car, 0, clock, mode, -1, 0))
         f:close()
     end
-    if n % 120 == 0 then
-        write_debug(uid, vals)
+    if debug_now then
+        write_debug(uid, vals, {veh = veh, inv = inv, loading = loading, clock = clock, mode = mode})
     end
 end
 
