@@ -304,11 +304,10 @@ static DWORD WINAPI mod_thread(LPVOID unused)
                 if (st.clock > 0 && last_clock_move)
                     state_paused = (now - last_clock_move > 1500);
                 effects_set_vehicle(st.car);
-                /* The state script cannot read the vehicle speed (the
-                 * native is not exposed), so speed stays 0.  Do not report
-                 * "standing": that disabled the brake resistance.  -1 means
-                 * unknown and keeps the brake wall on while in a car. */
-                effects_set_car_moving((st.speed > 0.5 || st.speed < -0.5) ? 1 : -1);
+                /* speed < 0 means unknown: keep the brake wall on in a car.
+                 * A real speed (0 or more) lets the brake wall follow the
+                 * movement: it only appears while the car rolls. */
+                effects_set_car_moving(st.speed < 0 ? -1 : (st.speed > 0.5 ? 1 : 0));
             }
         }
 

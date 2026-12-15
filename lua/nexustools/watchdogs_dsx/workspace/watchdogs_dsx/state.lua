@@ -27,6 +27,13 @@ end
 
 local INVALID_ID = "18446744073709551615"
 local INVALID = 1.8446744073709552e19
+-- Test switch: %LOCALAPPDATA%\watchdogs-speed-test enables the speed probes.
+local SPEED_TEST = LOCAL .. "\\watchdogs-speed-test"
+local function speed_probe_on()
+    local f = io.open(SPEED_TEST, "r")
+    if f then f:close(); return true end
+    return false
+end
 
 local function raw_call(name, ...)
     local f = rawget(_G, name)
@@ -92,6 +99,7 @@ local function write_state()
     local uid = valid_entity(id_raw) and id_raw or last_id_raw
 
     local car = 0
+    local speed = -1
     local clock = 0
     local mode = "-"
     local veh, inv = nil, nil
@@ -108,18 +116,34 @@ local function write_state()
         else
             if debug_now then trace("no vehicle id: not in a vehicle") end
         end
+        if car == 1 and speed_probe_on() then
+            trace("probe: before GetVehicleSpeed(uid)")
+            local sp = raw_call("GetVehicleSpeed", uid)
+            trace("probe: GetVehicleSpeed(uid)=" .. type(sp) .. " " .. tostring(sp))
+            if as_num(sp) then speed = as_num(sp) end
+            if veh then
+                trace("probe: before GetVehicleSpeed(veh)")
+                local sp2 = raw_call("GetVehicleSpeed", veh)
+                trace("probe: GetVehicleSpeed(veh)=" .. type(sp2) .. " " .. tostring(sp2))
+                if speed < 0 and as_num(sp2) then speed = as_num(sp2) end
+            end
+            trace("probe: before IsMoveableEntityPaused(uid)")
+            local pz = raw_call("IsMoveableEntityPaused", uid)
+            trace("probe: IsMoveableEntityPaused(uid)=" .. type(pz) .. " " .. tostring(pz))
+            trace("probe: done")
+        end
         if debug_now then trace("before clock/mode") end
         clock = as_num((raw_call("GetGameTime"))) or 0
         local m = raw_call("GetCurrentGameModeName")
         if type(m) == "string" and m ~= "" then mode = m end
     end
 
-    local vals = {loading = loading, car = car, speed = 0, clock = clock, mode = mode, paused = 0}
+    local vals = {loading = loading, car = car, speed = speed, clock = clock, mode = mode, paused = 0}
     local uid_num = tonumber(uid) or -1
     local f = io.open(STATE_FILE, "w")
     if f then
         f:write(string.format("loading=%d id=%.0f car=%d speed=%.4f clock=%.4f mode=%s cine=%d paused=%d",
-            loading, uid_num, car, 0, clock, mode, -1, 0))
+            loading, uid_num, car, speed, clock, mode, -1, 0))
         f:close()
     end
     if debug_now then
