@@ -15,8 +15,6 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "effects.h"
@@ -76,23 +74,6 @@ static int ptr_ok(DWORD_PTR p)
     return 1;
 }
 
-static void dump_bytes(const char *name, const void *addr, size_t size)
-{
-    unsigned char buf[0x600];
-    if (size > sizeof(buf))
-        size = sizeof(buf);
-    if (!safe_read(addr, buf, size))
-        return;
-    const char *local = getenv("LOCALAPPDATA");
-    char path[MAX_PATH];
-    snprintf(path, sizeof(path), "%s\\%s", local ? local : ".", name);
-    FILE *f = fopen(path, "wb");
-    if (!f)
-        return;
-    fwrite(buf, 1, size, f);
-    fclose(f);
-}
-
 void weapon_poll(DWORD now)
 {
     HMODULE mod = GetModuleHandleA("Disrupt_b64.dll");
@@ -124,7 +105,6 @@ void weapon_poll(DWORD now)
         g_pw = 0;
         g_count = -1;
         memset(g_slots, 0, sizeof(g_slots));
-        dump_bytes("watchdogs-wcomp.bin", (void *)c, 0x200);
     }
 
     unsigned char meta[0x40];
@@ -140,12 +120,6 @@ void weapon_poll(DWORD now)
         memset(g_slots, 0, sizeof(g_slots));
         log_line("weapon: t=%lu count=%d weapons=%p", (unsigned long)now, count,
                  (void *)pw);
-        if (ptr_ok(pw)) {
-            dump_bytes("watchdogs-wpw.bin", (void *)pw, 0x100);
-            if (count == 1) {
-                /* show the array in the log too: cat 0, index 0 */
-            }
-        }
     }
     if (!ptr_ok(pw) || count <= 0 || count > MAX_SLOTS)
         return;
@@ -190,11 +164,6 @@ void weapon_poll(DWORD now)
             if (s->ptr != 0 || !s->have)
                 log_line("weapon: t=%lu slot=%d p=%p vt=+0x%llx max=%d clip=%d",
                          (unsigned long)now, i, (void *)w, vt_rva, max_clip, clip);
-            if (s->ptr != 0) {
-                char name[64];
-                snprintf(name, sizeof(name), "watchdogs-w%d.bin", i);
-                dump_bytes(name, (void *)w, sizeof(wd));
-            }
             memset(s, 0, sizeof(*s));
             s->ptr = w;
             s->have = 1;
