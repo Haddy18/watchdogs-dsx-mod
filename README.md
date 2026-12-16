@@ -55,7 +55,7 @@ falls back to UDP with the port from `DSX_UDP_PortNumber.txt`.
 
 ## Install
 
-1. Download `watchdogs-dsx-1.1.0.zip` from the
+1. Download `watchdogs-dsx-1.1.1.zip` from the
    [releases page](https://github.com/Haddy18/watchdogs-dsx-mod/releases).
 2. Install NexusTools in the game folder if you do not have it yet (see the
    NexusTools page). The mod is loaded next to it, not instead of it.
