@@ -33,10 +33,13 @@ weapon in game memory: a drop of one means a bullet left the gun. A slow gap
 between shots (a pistol) gives one click per shot; a short gap (a rifle or SMG)
 gives a buzz per bullet.
 
+The helper talks to DSX through the mod pipe (`\.\pipe\DSX.Mod.v1`) and
+falls back to UDP with the port from `DSX_UDP_PortNumber.txt`.
+
 ## Requirements
 
 - Windows, Watch Dogs (2014) v1.06.329
-- DSX 3 beta (tested on `3.2.0.13`)
+- DSX 3.2 or newer (tested on `3.2.0.13`)
 - A DualSense for haptics. A DualShock 4 has none, so the mod sends rumble
   instead.
 - In DSX: the **PS4** or **Xbox** profile for this game. The PS5 profiles do
@@ -162,6 +165,8 @@ Game state notes are in [docs/nexustools.md](docs/nexustools.md) and
   pad and the rumble, leaving only the window part. Delete it to turn them on.
 - The Lua calls match Watch Dogs build v1.06.329 and NexusTools 1.1.14. A game
   or NexusTools update can change them.
+- Online play is at your own risk: the mod runs inside the game and reads
+  game memory.
 - The game must not run with BattlEye, as with any mod for this game.
 
 ## License
