@@ -246,11 +246,11 @@ def keep_source_file(rel: str) -> bool:
     parts = rel.split("/")
     base = parts[-1].lower()
     ext = os.path.splitext(base)[1]
+    if len(parts) == 1 and base in ("readme.md", "license", "licence", "copying"):
+        return True
     if ext not in SOURCE_EXTENSIONS:
         return False
-    if len(parts) == 1:
-        return base in ("readme.md", "license")
-    return parts[0] in ("dll", "lua")
+    return len(parts) > 1 and parts[0] in ("dll", "lua")
 
 
 def build_source_archive(token: str, repo: str, tag: str, file_path: str) -> None:

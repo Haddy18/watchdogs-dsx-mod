@@ -28,7 +28,7 @@ SRC_OUT="$DIST/$NAME-source.zip"
 rm -rf "$SRC_STAGE"
 mkdir -p "$SRC_STAGE/dll"
 cp README.md LICENSE "$SRC_STAGE/"
-cp dll/*.c dll/*.h dll/build.sh dll/install.sh dll/package.sh dll/watchdogs.ini "$SRC_STAGE/dll/"
+cp dll/*.c dll/*.h dll/watchdogs.ini "$SRC_STAGE/dll/"
 cp -r lua "$SRC_STAGE/"
 
 python - "$STAGE" "$OUT" "$SRC_STAGE" "$SRC_OUT" <<'PY'
