@@ -169,6 +169,59 @@ Game state notes are in [docs/nexustools.md](docs/nexustools.md) and
   game memory.
 - The game must not run with BattlEye, as with any mod for this game.
 
+## Contributing
+
+Bug reports, fixes and new effects are welcome. Open an issue before a larger
+change, so the approach stays in one line.
+
+### Report a bug or a mod that does not work
+
+Open an issue with the **Bug report** template. Send logs as text or files, not
+screenshots, and send both from the **same game session**:
+
+- `%LOCALAPPDATA%\watchdogs-hook.log` (the mod)
+- `%LOCALAPPDATA%\watchdogs-helper.log` (packets and DSX replies)
+
+The log is **off by default**. Before you start:
+
+1. In `watchdogs.ini` set `log = 1` in `[general]`.
+2. Close the game and delete both log files. At each start the old log is kept
+   as `watchdogs-hook.log.prev`, so a crash does not lose it.
+3. Start DSX (**Settings → Networking → Mod system** on, **PS4** or **Xbox**
+   profile, not PS5), then the game.
+4. Play 2-3 minutes: aim and fire on foot, then drive a car.
+5. Close the game and send both logs with the issue. Say the game version,
+   NexusTools version, mod version, DSX version, controller model and what you
+   already tried.
+
+The [Log](#log) section lists the lines a healthy session shows.
+
+### Build
+
+```bash
+cd dll
+./build.sh     # MinGW-w64 gcc; install it with: winget install BrechtSanders.WinLibs.POSIX.UCRT
+./install.sh   # copies the files into the game folder
+./package.sh   # makes the release and source zip in dist/
+```
+
+There is no automated test suite: the only end-to-end check is a game session
+with DSX and the logs. `tools/` holds read-only research scripts used to find
+the offsets and the Lua calls.
+
+### Pull requests
+
+- One change per pull request. Say what it changes and why.
+- The game state comes from the Lua probe in `lua/nexustools/watchdogs_dsx`
+  (NexusTools) and the shot reader in `dll/weapon.c`. What the probe calls is in
+  [docs/nexustools.md](docs/nexustools.md) and [docs/game-state.md](docs/game-state.md).
+  The Lua calls match Watch Dogs build v1.06.329 and NexusTools 1.1.14.
+- Play the change in game with DSX and send the logs from that session.
+- New tunables go in `watchdogs.ini`, the built-in defaults in `dll/` and the Settings
+  table of this README.
+- Keep the code, comments and docs in English.
+- Contributions are MIT-licensed, like this project.
+
 ## License
 
 MIT. See `LICENSE`.
