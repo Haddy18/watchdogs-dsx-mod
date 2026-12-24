@@ -36,9 +36,13 @@ gives a buzz per bullet.
 The helper talks to DSX through the mod pipe (`\.\pipe\DSX.Mod.v1`) and
 falls back to UDP with the port from `DSX_UDP_PortNumber.txt`.
 
+> **Store support:** this mod is only implemented for the **Ubisoft Connect**
+> version of the game (v1.06.329). The **Steam** version is not supported yet;
+> see [#1](https://github.com/Haddy18/watchdogs-dsx-mod/issues/1).
+
 ## Requirements
 
-- Windows, Watch Dogs (2014) v1.06.329
+- Windows, Watch Dogs (2014) on **Ubisoft Connect** (v1.06.329)
 - DSX 3.2 or newer (tested on `3.2.0.13`)
 - A DualSense for haptics. A DualShock 4 has none, so the mod sends rumble
   instead.
