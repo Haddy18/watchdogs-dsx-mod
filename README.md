@@ -54,7 +54,7 @@ weapon: a drop of one means a bullet left the gun.
 
 ## Install
 
-1. Download `watchdogs-dsx-1.1.1.zip` from the
+1. Download `watchdogs-dsx-1.1.2.zip` from the
    [releases page](https://github.com/Haddy18/watchdogs-dsx-mod/releases).
 2. Install NexusTools in the game folder if you do not have it yet. The mod is
    loaded next to it, not instead of it.

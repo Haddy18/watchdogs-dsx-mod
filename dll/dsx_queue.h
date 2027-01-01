@@ -8,7 +8,7 @@
  * packets here and the helper sends them.
  */
 
-#define DSX_QUEUE_NAME "Local\\WDLegionDsxQueue"
+#define DSX_QUEUE_NAME "Local\\WatchDogsDsxQueue"
 #define DSXQ_SLOTS 64
 #define DSXQ_ENTRY 224
 
@@ -19,6 +19,7 @@ typedef struct {
     volatile LONG connected; /* last ping result, set by the helper */
     volatile LONG haptics;   /* IsSupportHaptics from the reply: -1 unknown,
                                 0 the pad has no haptics, 1 it has */
+    volatile LONG pid;       /* game process id, for exit detection */
     char entries[DSXQ_SLOTS][DSXQ_ENTRY];
 } DsxQueue;
 
